@@ -173,6 +173,9 @@ The proxy and account commands coordinate token refresh through a sibling lock f
 | `CODEXPASS_AUTH_FILE` | Proxy, `quota`, `reset`, `models` | Default auth file paths. Separate multiple paths with `:` on Linux and macOS or `;` on Windows. |
 | `CODEXPASS_SQLITE` | Proxy, `sum`, `req` | Directory containing `codex-pass.sqlite`. The proxy writes the database and the report commands query it. |
 | `CODEXPASS_DEBUG` | Proxy | Path to the JSON Lines debug log. |
+| `CODEXPASS_SCHEDULED_RESTART` | Proxy | Scheduled restart interval in minutes; defaults to `60`, and `0` disables it. |
+| `CODEXPASS_UPSTREAM_TIMEOUT` | Proxy | Upstream write-idle, response-header and read-idle timeout in seconds; defaults to `300`, and `0` disables it. |
+| `CODEXPASS_MAX_REQUEST_BODY` | Proxy | Maximum size of one request body in MiB; defaults to `128`. |
 | `CODEX_PROXY_LISTEN` | Proxy | Listen address when `--listen` is omitted. Defaults to `127.0.0.1:8317`. |
 
 Command-line paths take precedence. Explicit auth file arguments replace the whole environment list for that invocation. Repeated references to the same file are processed once in first-seen order. In proxy mode, `--codexpass-sqlite=` or `--codexpass-debug=` disables the corresponding log for that run.
@@ -267,7 +270,7 @@ These commands query ChatGPT directly. Pass auth files as arguments or use `CODE
 ### Command and option reference
 
 ```text
-codex-pass [--key KEY[,KEY...]] [--listen ADDRESS] [--codex] [--codexpass-sqlite DIR] [--codexpass-debug FILE] [AUTH_FILE ...]
+codex-pass [--key KEY[,KEY...]] [--listen ADDRESS] [--codex] [--codexpass-sqlite DIR] [--codexpass-debug FILE] [--scheduled-restart MINUTES] [--upstream-timeout SECONDS] [--max-request-body MIB] [AUTH_FILE ...]
 codex-pass [REPORT_OPTIONS] sum [REPORT_OPTIONS]
 codex-pass [REPORT_OPTIONS] req [REPORT_OPTIONS] [--asc | --desc] [--num N] [--models MODEL[,MODEL...]]
 codex-pass quota [AUTH_FILE ...]
@@ -283,6 +286,9 @@ codex-pass [COMMAND] --help
 | `--codex` | Proxy | Enable the `/codex` routes. Off by default. |
 | `--codexpass-sqlite DIR` | Proxy, `sum`, `req` | Store or query `DIR/codex-pass.sqlite`. Reports require a directory from this option or `CODEXPASS_SQLITE`. |
 | `--codexpass-debug FILE` | Proxy | Write the JSON Lines debug log to `FILE`. Overrides `CODEXPASS_DEBUG`. |
+| `--scheduled-restart MINUTES` | Proxy | Set the scheduled restart interval, overriding `CODEXPASS_SCHEDULED_RESTART`; defaults to `60`, and `0` disables it. |
+| `--upstream-timeout SECONDS` | Proxy | Set the upstream write-idle, response-header and read-idle timeout, overriding `CODEXPASS_UPSTREAM_TIMEOUT`. Defaults to `300`; `0` disables it. |
+| `--max-request-body MIB` | Proxy | Set the maximum size of one request body, overriding `CODEXPASS_MAX_REQUEST_BODY`. Defaults to `128` MiB. |
 | `--time RANGE` | `sum`, `req` | Filter by request start time. By default, include all recorded times. |
 | `--human` | `sum`, `req` | Format counts and token totals with compact K/M/B units. |
 | `--price FILE` | `sum`, `req` | Estimate costs using a JSON price table. [Example price table](prices.example.json) |

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -39,7 +40,7 @@ func run(arguments []string) int {
 	case "req":
 		return runRequestLogs(options.common, options.request, os.Stdout, os.Stderr)
 	case "quota", "reset", "models":
-		client := proxy.NewHTTPClient()
+		client := proxy.NewHTTPClient(0)
 		client.Timeout = 20 * time.Second
 		return runAccountCommand(context.Background(), options, client, os.Stdin, os.Stdout, os.Stderr)
 	default:
@@ -48,23 +49,80 @@ func run(arguments []string) int {
 }
 
 func runProxy(common commonOptions, options proxyOptions, authFiles []string) int {
+	handled, code, parentGone, cleanup := prepareProxyProcess(options)
+	if handled {
+		return code
+	}
+	if cleanup != nil {
+		defer cleanup()
+	}
+	interrupts := make(chan os.Signal, 1)
+	signal.Notify(interrupts, syscall.SIGINT, syscall.SIGTERM)
+	defer signal.Stop(interrupts)
+	if parentGone != nil {
+		stopWatcher := make(chan struct{})
+		defer close(stopWatcher)
+		go func() {
+			select {
+			case <-parentGone:
+				select {
+				case interrupts <- os.Interrupt:
+				default:
+				}
+			case <-stopWatcher:
+			}
+		}()
+	}
+	for {
+		select {
+		case <-interrupts:
+			return 0
+		default:
+		}
+		restart, code := runProxyOnce(common, options, authFiles, interrupts)
+		if !restart {
+			return code
+		}
+		// Stop notification before the handoff, then check signals delivered
+		// while shutdown and resource cleanup were in progress. Later signals
+		// use the default process behavior instead of being left in the channel.
+		signal.Stop(interrupts)
+		select {
+		case <-interrupts:
+			return 0
+		default:
+		}
+		if parentGone != nil {
+			return supervisorRestartCode
+		}
+		if err := restartProcess(); err != nil {
+			log.Printf("scheduled restart failed: %v; starting the proxy again in the current process", err)
+			signal.Notify(interrupts, syscall.SIGINT, syscall.SIGTERM)
+			continue
+		}
+		return 0
+	}
+}
+
+func runProxyOnce(common commonOptions, options proxyOptions, authFiles []string, interrupts <-chan os.Signal) (bool, int) {
 	credentials, err := auth.LoadAll(authFiles)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "error:", err)
-		return 2
+		return false, 2
 	}
-	httpClient := proxy.NewHTTPClient()
+	httpClient := proxy.NewHTTPClient(time.Duration(options.timeoutSeconds) * time.Second)
+	defer httpClient.CloseIdleConnections()
 	pool, err := auth.NewPool(credentials, auth.RefreshConfig{Client: httpClient})
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "error:", err)
-		return 2
+		return false, 2
 	}
 	var logger *debuglog.Logger
 	if options.debugPath != "" {
 		logger, err = debuglog.New(options.debugPath)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "error:", err)
-			return 2
+			return false, 2
 		}
 		defer func() {
 			if closeErr := logger.Close(); closeErr != nil {
@@ -73,18 +131,19 @@ func runProxy(common commonOptions, options proxyOptions, authFiles []string) in
 		}()
 	}
 	config := proxy.Config{
-		APIKeys:     options.apiKeys,
-		EnableCodex: options.codex,
-		AuthPool:    pool,
-		HTTPClient:  httpClient,
-		Logger:      logger,
+		APIKeys:      options.apiKeys,
+		EnableCodex:  options.codex,
+		AuthPool:     pool,
+		HTTPClient:   httpClient,
+		Logger:       logger,
+		MaxBodyBytes: int64(options.requestBodyMiB) << 20,
 	}
 	var usageLog *requestlog.Store
 	if strings.TrimSpace(common.logDirectory) != "" {
 		usageLog, err = requestlog.Open(common.logDirectory)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "error:", err)
-			return 2
+			return false, 2
 		}
 		config.RequestLog = usageLog
 		defer func() {
@@ -96,20 +155,32 @@ func runProxy(common commonOptions, options proxyOptions, authFiles []string) in
 	handler, err := proxy.New(config)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "error:", err)
-		return 2
+		return false, 2
 	}
 	listenAddress := resolveListenAddress(options.listen, os.Getenv("CODEX_PROXY_LISTEN"))
 	if !isLoopbackAddress(listenAddress) {
 		fmt.Fprintln(os.Stderr, "warning: listen address is not loopback; put TLS, access control, and protected debug logs in front of this proxy")
 	}
+	var activity *requestActivity
+	var serverHandler http.Handler = handler
+	if options.restartMinutes > 0 {
+		activity = newRequestActivity()
+		serverHandler = activity.handler(handler)
+	}
 	server := &http.Server{
 		Addr:              listenAddress,
-		Handler:           handler,
+		Handler:           serverHandler,
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       60 * time.Second,
 		WriteTimeout:      0,
 		MaxHeaderBytes:    1 << 20,
 	}
+	listener, err := net.Listen("tcp", listenAddress)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "server error:", err)
+		return false, 1
+	}
+	defer listener.Close()
 	log.Printf("codex-pass listening on http://%s with %d auth file(s)", listenAddress, len(credentials))
 	if options.codex {
 		log.Printf("Codex entry enabled at /codex (no local API key check). /v1 requires a configured Bearer key.")
@@ -120,25 +191,16 @@ func runProxy(common commonOptions, options proxyOptions, authFiles []string) in
 	if usageLog != nil {
 		log.Printf("request usage logging enabled at %s", usageLog.Path())
 	}
-	interrupts := make(chan os.Signal, 1)
-	signal.Notify(interrupts, syscall.SIGINT, syscall.SIGTERM)
-	go func() {
-		<-interrupts
-		shutdownContext, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-		defer cancel()
-		if err := server.Shutdown(shutdownContext); err != nil {
-			log.Printf("shutdown error: %v", err)
-		}
-	}()
-	err = server.ListenAndServe()
-	if errors.Is(err, http.ErrServerClosed) {
-		return 0
+	if activity != nil {
+		log.Printf("scheduled restart enabled every %d minute(s), followed by a %s request-free period", options.restartMinutes, restartIdlePeriod)
 	}
+	log.Printf("upstream write-idle, response-header and read-idle timeout: %s (0 disables); maximum request body: %d MiB", time.Duration(options.timeoutSeconds)*time.Second, options.requestBodyMiB)
+	restarting, err := serveProxyServer(server, listener, activity, time.Duration(options.restartMinutes)*time.Minute, restartIdlePeriod, interrupts)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "server error:", err)
-		return 1
+		return false, 1
 	}
-	return 0
+	return restarting, 0
 }
 
 func runSummary(logDirectory, timeRangeValue string, output, errorOutput io.Writer) int {

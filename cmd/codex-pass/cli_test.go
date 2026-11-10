@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"flag"
+	"io"
 	"reflect"
 	"strings"
 	"testing"
@@ -68,6 +69,9 @@ func TestSumCommonOptions(t *testing.T) {
 func TestProxyCommandLine(t *testing.T) {
 	t.Setenv("CODEXPASS_SQLITE", "")
 	t.Setenv("CODEXPASS_DEBUG", "")
+	t.Setenv("CODEXPASS_SCHEDULED_RESTART", "")
+	t.Setenv("CODEXPASS_UPSTREAM_TIMEOUT", "")
+	t.Setenv("CODEXPASS_MAX_REQUEST_BODY", "")
 	tests := []struct {
 		name      string
 		arguments []string
@@ -118,6 +122,9 @@ func TestProxyCommandLine(t *testing.T) {
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
+			test.want.proxy.restartMinutes = defaultRestartMinutes
+			test.want.proxy.timeoutSeconds = defaultTimeoutSeconds
+			test.want.proxy.requestBodyMiB = defaultRequestBodyMiB
 			var output bytes.Buffer
 			got, err := parseCommandLine(test.arguments, &output)
 			if err != nil {
@@ -127,6 +134,117 @@ func TestProxyCommandLine(t *testing.T) {
 				t.Fatalf("parsed options = %#v, want %#v", got, test.want)
 			}
 		})
+	}
+}
+
+func TestProxyTimeoutAndBodyLimitOptions(t *testing.T) {
+	for _, test := range []struct {
+		name, timeoutEnv, bodyEnv string
+		arguments                 []string
+		wantTimeout, wantBody     int
+		wantError                 string
+	}{
+		{name: "defaults", wantTimeout: 300, wantBody: 128},
+		{name: "environment", timeoutEnv: " 120 ", bodyEnv: " 16 ", wantTimeout: 120, wantBody: 16},
+		{name: "flags", arguments: []string{"--upstream-timeout", "60", "--max-request-body=8"}, wantTimeout: 60, wantBody: 8},
+		{name: "flags override invalid environment", timeoutEnv: "invalid", bodyEnv: "invalid", arguments: []string{"--upstream-timeout=0", "--max-request-body=1"}, wantBody: 1},
+		{name: "zero timeout disables it", timeoutEnv: "0", wantTimeout: 0, wantBody: 128},
+		{name: "negative timeout flag", arguments: []string{"--upstream-timeout", "-1"}, wantError: "must be between 0"},
+		{name: "negative timeout environment", timeoutEnv: "-1", wantError: "must be between 0"},
+		{name: "fractional timeout", timeoutEnv: "1.5", wantError: "CODEXPASS_UPSTREAM_TIMEOUT must be a non-negative integer"},
+		{name: "timeout overflow", arguments: []string{"--upstream-timeout", "9223372037"}, wantError: "must be between 0"},
+		{name: "zero body limit", arguments: []string{"--max-request-body", "0"}, wantError: "must be between 1"},
+		{name: "negative body limit", bodyEnv: "-1", wantError: "must be between 1"},
+		{name: "fractional body limit", bodyEnv: "2.5", wantError: "CODEXPASS_MAX_REQUEST_BODY must be a positive integer"},
+		{name: "body limit overflow", arguments: []string{"--max-request-body", "8796093022208"}, wantError: "must be between 1"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Setenv(upstreamTimeoutEnv, test.timeoutEnv)
+			t.Setenv(maxRequestBodyEnv, test.bodyEnv)
+			arguments := append(append([]string{"--key", "test-key"}, test.arguments...), "auth.json")
+			var output bytes.Buffer
+			options, err := parseCommandLine(arguments, &output)
+			if test.wantError != "" {
+				if err == nil || !strings.Contains(err.Error(), test.wantError) {
+					t.Fatalf("error = %v, want %q", err, test.wantError)
+				}
+				return
+			}
+			if err != nil || options.proxy.timeoutSeconds != test.wantTimeout || options.proxy.requestBodyMiB != test.wantBody {
+				t.Fatalf("timeout=%d body=%d, want %d and %d, error=%v\n%s", options.proxy.timeoutSeconds, options.proxy.requestBodyMiB, test.wantTimeout, test.wantBody, err, output.String())
+			}
+		})
+	}
+
+	t.Setenv(upstreamTimeoutEnv, "invalid")
+	t.Setenv(maxRequestBodyEnv, "invalid")
+	for _, arguments := range [][]string{{"sum", "--codexpass-sqlite", "usage"}, {"req", "--codexpass-sqlite", "usage"}, {"quota", "auth.json"}} {
+		if _, err := parseCommandLine(arguments, io.Discard); err != nil {
+			t.Fatalf("proxy environment affected %q: %v", arguments, err)
+		}
+	}
+	for _, option := range []string{upstreamTimeoutFlag, maxRequestBodyFlag} {
+		var output bytes.Buffer
+		if _, err := parseCommandLine([]string{"--" + option, "1", "sum", "--codexpass-sqlite", "usage"}, &output); err == nil || !strings.Contains(err.Error(), "only available in proxy mode") {
+			t.Fatalf("proxy flag %s accepted with sum: %v", option, err)
+		}
+	}
+}
+
+func TestScheduledRestartOptions(t *testing.T) {
+	for _, test := range []struct {
+		name      string
+		env       string
+		arguments []string
+		want      int
+		wantError string
+	}{
+		{name: "enabled by default", want: 60},
+		{name: "whitespace uses default", env: "  ", want: 60},
+		{name: "environment", env: " 30 ", want: 30},
+		{name: "command line", arguments: []string{"--scheduled-restart", "60"}, want: 60},
+		{name: "command line overrides environment", env: "30", arguments: []string{"--scheduled-restart=45"}, want: 45},
+		{name: "command line overrides invalid environment", env: "invalid", arguments: []string{"--scheduled-restart=10"}, want: 10},
+		{name: "zero disables default", arguments: []string{"--scheduled-restart=0"}},
+		{name: "zero disables environment", env: "30", arguments: []string{"--scheduled-restart=0"}},
+		{name: "zero overrides invalid environment", env: "invalid", arguments: []string{"--scheduled-restart=0"}},
+		{name: "zero in environment", env: "0"},
+		{name: "negative environment", env: "-1", wantError: "must be between 0"},
+		{name: "negative command line", arguments: []string{"--scheduled-restart", "-1"}, wantError: "must be between 0"},
+		{name: "fractional environment", env: "1.5", wantError: "CODEXPASS_SCHEDULED_RESTART must be a non-negative integer"},
+		{name: "fractional command line", arguments: []string{"--scheduled-restart", "1.5"}, wantError: "invalid value"},
+		{name: "overflowing duration", arguments: []string{"--scheduled-restart", "153722868"}, wantError: "must be between 0"},
+		{name: "overflowing environment", env: "999999999999999999999999999", wantError: "CODEXPASS_SCHEDULED_RESTART must be a non-negative integer"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Setenv("CODEXPASS_SCHEDULED_RESTART", test.env)
+			arguments := append(append([]string{"--key", "test-key"}, test.arguments...), "auth.json")
+			var output bytes.Buffer
+			options, err := parseCommandLine(arguments, &output)
+			if test.wantError != "" {
+				if err == nil || !strings.Contains(err.Error(), test.wantError) {
+					t.Fatalf("error = %v, want %q", err, test.wantError)
+				}
+				return
+			}
+			if err != nil || options.proxy.restartMinutes != test.want {
+				t.Fatalf("restart minutes = %d, want %d, error = %v\n%s", options.proxy.restartMinutes, test.want, err, output.String())
+			}
+		})
+	}
+
+	t.Setenv("CODEXPASS_SCHEDULED_RESTART", "invalid")
+	var output bytes.Buffer
+	if _, err := parseCommandLine([]string{"sum", "--codexpass-sqlite", "usage"}, &output); err != nil {
+		t.Fatalf("proxy environment should not affect report commands: %v", err)
+	}
+	output.Reset()
+	if _, err := parseCommandLine([]string{"--scheduled-restart", "1", "sum", "--codexpass-sqlite", "usage"}, &output); err == nil || !strings.Contains(err.Error(), "only available in proxy mode") {
+		t.Fatalf("proxy flag with sum: %v", err)
+	}
+	output.Reset()
+	if _, err := parseCommandLine([]string{"--help"}, &output); !errors.Is(err, flag.ErrHelp) || !strings.Contains(output.String(), "CODEXPASS_SCHEDULED_RESTART") || !strings.Contains(output.String(), "default 60") {
+		t.Fatalf("scheduled restart missing from help: %v\n%s", err, output.String())
 	}
 }
 

@@ -173,6 +173,9 @@ curl --fail --silent --show-error http://127.0.0.1:8317/healthz
 | `CODEXPASS_AUTH_FILE` | 代理、`quota`、`reset`、`models` | 默认认证文件路径。多个路径在 Linux 和 macOS 下用 `:` 分隔，在 Windows 下用 `;` 分隔。 |
 | `CODEXPASS_SQLITE` | 代理、`sum`、`req` | `codex-pass.sqlite` 所在目录。代理写入数据库，报表子命令查询数据库。 |
 | `CODEXPASS_DEBUG` | 代理 | JSON Lines 调试日志文件路径。 |
+| `CODEXPASS_SCHEDULED_RESTART` | 代理 | 定时重启周期，单位为分钟；默认 `60`，`0` 表示关闭。 |
+| `CODEXPASS_UPSTREAM_TIMEOUT` | 代理 | 上游发送空闲、响应头和读取空闲超时，单位为秒；默认 `300`，`0` 表示关闭。 |
+| `CODEXPASS_MAX_REQUEST_BODY` | 代理 | 单个请求正文大小上限，单位为 MiB，默认 `128`。 |
 | `CODEX_PROXY_LISTEN` | 代理 | 未指定 `--listen` 时使用的监听地址，默认是 `127.0.0.1:8317`。 |
 
 命令行路径优先。显式传入认证文件时，本次使用这些文件替代环境变量中的整组路径。同一文件按首次出现的位置处理一次。代理模式下，可用 `--codexpass-sqlite=` 或 `--codexpass-debug=` 关闭本次启动对应的日志。
@@ -267,7 +270,7 @@ CODEXPASS_SQLITE=./usage ./codex-pass req --asc --num 10 --price ./prices.exampl
 ### 完整命令和参数
 
 ```text
-codex-pass [--key KEY[,KEY...]] [--listen ADDRESS] [--codex] [--codexpass-sqlite DIR] [--codexpass-debug FILE] [AUTH_FILE ...]
+codex-pass [--key KEY[,KEY...]] [--listen ADDRESS] [--codex] [--codexpass-sqlite DIR] [--codexpass-debug FILE] [--scheduled-restart MINUTES] [--upstream-timeout SECONDS] [--max-request-body MIB] [AUTH_FILE ...]
 codex-pass [REPORT_OPTIONS] sum [REPORT_OPTIONS]
 codex-pass [REPORT_OPTIONS] req [REPORT_OPTIONS] [--asc | --desc] [--num N] [--models MODEL[,MODEL...]]
 codex-pass quota [AUTH_FILE ...]
@@ -283,6 +286,9 @@ codex-pass [COMMAND] --help
 | `--codex` | 代理 | 启用 `/codex` 路由，默认关闭。 |
 | `--codexpass-sqlite DIR` | 代理、`sum`、`req` | 写入或查询 `DIR/codex-pass.sqlite`。报表命令需通过此参数或 `CODEXPASS_SQLITE` 指定目录。 |
 | `--codexpass-debug FILE` | 代理 | 将 JSON Lines 调试日志写入 `FILE`，优先于 `CODEXPASS_DEBUG`。 |
+| `--scheduled-restart MINUTES` | 代理 | 设置定时重启周期，优先于 `CODEXPASS_SCHEDULED_RESTART`；默认 `60`，`0` 表示关闭。 |
+| `--upstream-timeout SECONDS` | 代理 | 上游发送空闲、响应头和读取空闲超时，优先于 `CODEXPASS_UPSTREAM_TIMEOUT`；默认 `300` 秒，`0` 表示关闭。 |
+| `--max-request-body MIB` | 代理 | 单个请求正文大小上限，优先于 `CODEXPASS_MAX_REQUEST_BODY`；默认 `128` MiB。 |
 | `--time RANGE` | `sum`、`req` | 按请求开始时间筛选。默认查询全部时间。 |
 | `--human` | `sum`、`req` | 用 K/M/B 等紧凑单位显示请求次数和 Token 数。 |
 | `--price FILE` | `sum`、`req` | 使用 JSON 价格表估算费用。 [示例价格表](prices.example.json) |

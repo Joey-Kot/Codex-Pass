@@ -9,17 +9,30 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"codex-pass/internal/codexapi"
 )
 
 const (
-	sqliteFlag  = "codexpass-sqlite"
-	debugFlag   = "codexpass-debug"
-	keyEnv      = "CODEXPASS_KEY"
-	sqliteEnv   = "CODEXPASS_SQLITE"
-	debugEnv    = "CODEXPASS_DEBUG"
-	authFileEnv = "CODEXPASS_AUTH_FILE"
+	sqliteFlag            = "codexpass-sqlite"
+	debugFlag             = "codexpass-debug"
+	scheduledRestartFlag  = "scheduled-restart"
+	upstreamTimeoutFlag   = "upstream-timeout"
+	maxRequestBodyFlag    = "max-request-body"
+	keyEnv                = "CODEXPASS_KEY"
+	sqliteEnv             = "CODEXPASS_SQLITE"
+	debugEnv              = "CODEXPASS_DEBUG"
+	authFileEnv           = "CODEXPASS_AUTH_FILE"
+	scheduledRestartEnv   = "CODEXPASS_SCHEDULED_RESTART"
+	upstreamTimeoutEnv    = "CODEXPASS_UPSTREAM_TIMEOUT"
+	maxRequestBodyEnv     = "CODEXPASS_MAX_REQUEST_BODY"
+	maxRestartMinutes     = int64((1<<63 - 1) / int64(time.Minute))
+	maxTimeoutSeconds     = int64((1<<63 - 1) / int64(time.Second))
+	maxRequestBodyMiB     = int64((1<<63 - 1) / (1 << 20))
+	defaultRestartMinutes = 60
+	defaultTimeoutSeconds = 300
+	defaultRequestBodyMiB = 128
 )
 
 type commonOptions struct {
@@ -30,10 +43,13 @@ type commonOptions struct {
 }
 
 type proxyOptions struct {
-	apiKeys   []string
-	debugPath string
-	listen    string
-	codex     bool
+	apiKeys        []string
+	debugPath      string
+	listen         string
+	codex          bool
+	restartMinutes int
+	timeoutSeconds int
+	requestBodyMiB int
 }
 
 type requestOptions struct {
@@ -74,6 +90,9 @@ func parseCommandLine(arguments []string, output io.Writer) (commandLine, error)
 	proxyFlags.StringVar(&options.proxy.debugPath, debugFlag, "", "JSON Lines debug log `FILE` (defaults to "+debugEnv+")")
 	proxyFlags.StringVar(&options.proxy.listen, "listen", "", "listen `ADDRESS` (overrides CODEX_PROXY_LISTEN)")
 	proxyFlags.BoolVar(&options.proxy.codex, "codex", false, "enable /codex for Codex with ChatGPT login (no local API key check; raw request bodies)")
+	proxyFlags.IntVar(&options.proxy.restartMinutes, scheduledRestartFlag, 0, "restart after `MINUTES` and one minute without requests (default 60; "+scheduledRestartEnv+"; 0 disables)")
+	proxyFlags.IntVar(&options.proxy.timeoutSeconds, upstreamTimeoutFlag, 0, "upstream write-idle, response-header and read-idle timeout in `SECONDS` (default 300; "+upstreamTimeoutEnv+"; 0 disables)")
+	proxyFlags.IntVar(&options.proxy.requestBodyMiB, maxRequestBodyFlag, 0, "maximum request body in `MIB`, including after decompression (default 128; "+maxRequestBodyEnv+")")
 
 	flags := flag.NewFlagSet("codex-pass", flag.ContinueOnError)
 	flags.SetOutput(output)
@@ -84,7 +103,7 @@ func parseCommandLine(arguments []string, output io.Writer) (commandLine, error)
 	}
 	flags.Usage = func() {
 		fmt.Fprintln(output, "Usage: codex-pass [common options] <command> [command arguments]")
-		fmt.Fprintln(output, "       codex-pass [common options] [--key KEY[,KEY...]] [--codex] [--listen ADDRESS] [--codexpass-debug FILE] [AUTH_FILE ...]")
+		fmt.Fprintln(output, "       codex-pass [common options] [proxy options] [AUTH_FILE ...]")
 		fmt.Fprintln(output, "\nTransparent Codex Responses API proxy listening on 127.0.0.1:8317 by default.")
 		fmt.Fprintln(output, "\nCommands:")
 		fmt.Fprintln(output, "  sum  Print SQLite request usage summary")
@@ -113,6 +132,43 @@ func parseCommandLine(arguments []string, output io.Writer) (commandLine, error)
 	command := options.command
 	if command == "" {
 		options.authFiles = resolveAuthFiles(operands)
+		if !hasFlag(flags, upstreamTimeoutFlag) {
+			options.proxy.timeoutSeconds = defaultTimeoutSeconds
+			if value := strings.TrimSpace(os.Getenv(upstreamTimeoutEnv)); value != "" {
+				options.proxy.timeoutSeconds, err = strconv.Atoi(value)
+				if err != nil {
+					return options, printOptionError(flags, fmt.Errorf("%s must be a non-negative integer number of seconds", upstreamTimeoutEnv))
+				}
+			}
+		}
+		if options.proxy.timeoutSeconds < 0 || int64(options.proxy.timeoutSeconds) > maxTimeoutSeconds {
+			return options, printOptionError(flags, fmt.Errorf("--%s or %s must be between 0 and %d seconds", upstreamTimeoutFlag, upstreamTimeoutEnv, maxTimeoutSeconds))
+		}
+		if !hasFlag(flags, maxRequestBodyFlag) {
+			options.proxy.requestBodyMiB = defaultRequestBodyMiB
+			if value := strings.TrimSpace(os.Getenv(maxRequestBodyEnv)); value != "" {
+				options.proxy.requestBodyMiB, err = strconv.Atoi(value)
+				if err != nil {
+					return options, printOptionError(flags, fmt.Errorf("%s must be a positive integer number of MiB", maxRequestBodyEnv))
+				}
+			}
+		}
+		if options.proxy.requestBodyMiB <= 0 || int64(options.proxy.requestBodyMiB) > maxRequestBodyMiB {
+			return options, printOptionError(flags, fmt.Errorf("--%s or %s must be between 1 and %d MiB", maxRequestBodyFlag, maxRequestBodyEnv, maxRequestBodyMiB))
+		}
+		if !hasFlag(flags, scheduledRestartFlag) {
+			options.proxy.restartMinutes = defaultRestartMinutes
+			value := strings.TrimSpace(os.Getenv(scheduledRestartEnv))
+			if value != "" {
+				options.proxy.restartMinutes, err = strconv.Atoi(value)
+				if err != nil {
+					return options, printOptionError(flags, fmt.Errorf("%s must be a non-negative integer number of minutes", scheduledRestartEnv))
+				}
+			}
+		}
+		if options.proxy.restartMinutes < 0 || int64(options.proxy.restartMinutes) > maxRestartMinutes {
+			return options, printOptionError(flags, fmt.Errorf("--%s or %s must be between 0 and %d minutes", scheduledRestartFlag, scheduledRestartEnv, maxRestartMinutes))
+		}
 		if !hasFlag(flags, "key") {
 			keyList = os.Getenv(keyEnv)
 		}

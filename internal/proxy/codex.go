@@ -15,6 +15,11 @@ import (
 
 var errUnsupportedEncoding = errors.New("unsupported Content-Encoding")
 
+// The payload limit and the zstd history window measure different things.
+// Keep accepting frames supported by the default configuration even when the
+// configured request-body limit is smaller than their declared window.
+const minZstdWindowLimit = defaultMaxRequestBody
+
 // decodeCodexBody produces a bounded inspection copy. The original wire bytes
 // and Content-Encoding are retained for forwarding, including on a 401 retry.
 func (s *Server) decodeCodexBody(body []byte, encoding string) ([]byte, error) {
@@ -24,7 +29,8 @@ func (s *Server) decodeCodexBody(body []byte, encoding string) ([]byte, error) {
 		return body, nil
 	case "zstd":
 		decoder, err := zstd.NewReader(bytes.NewReader(body),
-			zstd.WithDecoderConcurrency(1), zstd.WithDecoderMaxMemory(uint64(max(s.maxBodyBytes, 1<<20))))
+			zstd.WithDecoderConcurrency(1), zstd.WithDecodeBuffersBelow(0),
+			zstd.WithDecoderMaxMemory(uint64(max(s.maxBodyBytes, minZstdWindowLimit))))
 		if err != nil {
 			return nil, fmt.Errorf("decode zstd request: %w", err)
 		}

@@ -371,6 +371,12 @@ func (s *Server) handleResponsesMode(writer http.ResponseWriter, request *http.R
 		}
 		s.log(requestID, "CLIENT_RESPONSE", map[string]any{"status": upstream.StatusCode, "mode": "stream"})
 		s.logSummary(requestID, started, firstEvent, final, accountIndex, promptCacheKey, sessionID)
+		if streamErr != nil {
+			// A normal return would finish the HTTP response successfully even
+			// though the upstream stream was cut short. Let net/http abort this
+			// response so clients can distinguish a truncated stream from EOF.
+			panic(http.ErrAbortHandler)
+		}
 		return
 	}
 
@@ -994,14 +1000,19 @@ func (t *streamTrace) terminalResponse() (json.RawMessage, string) {
 }
 
 // NewHTTPClient is shared by the command and uses transport settings suitable
-// for many concurrent long-lived SSE responses.
-func NewHTTPClient() *http.Client {
+// for many concurrent long-lived SSE responses. A positive upstreamTimeout
+// bounds request-write stalls, response-header waits and body-read stalls.
+func NewHTTPClient(upstreamTimeout time.Duration) *http.Client {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.MaxIdleConns = 1024
 	transport.MaxIdleConnsPerHost = 256
 	transport.MaxConnsPerHost = 0
 	transport.ForceAttemptHTTP2 = true
-	return &http.Client{Transport: transport}
+	transport.ResponseHeaderTimeout = upstreamTimeout
+	if upstreamTimeout <= 0 {
+		return &http.Client{Transport: transport}
+	}
+	return &http.Client{Transport: &idleTimeoutTransport{transport: transport, timeout: upstreamTimeout}}
 }
 
 // ContextWithCancel exists to make cancellation behaviour easy to exercise in

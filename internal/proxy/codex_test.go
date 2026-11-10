@@ -297,6 +297,7 @@ func TestCodexRejectsInvalidOrOversizedInspectionCopies(t *testing.T) {
 		{"invalid gzip", "gzip", []byte("broken"), http.StatusBadRequest},
 		{"unsupported encoding", "br", []byte("broken"), http.StatusUnsupportedMediaType},
 		{"decoded limit", "zstd", encodeCodexTestBody(t, []byte(strings.Repeat(" ", 2048)), "zstd"), http.StatusBadRequest},
+		{"gzip decoded limit", "gzip", encodeCodexTestBody(t, []byte(strings.Repeat(" ", 2048)), "gzip"), http.StatusBadRequest},
 		{"wire limit", "", []byte(strings.Repeat(" ", 2048)), http.StatusRequestEntityTooLarge},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -309,6 +310,49 @@ func TestCodexRejectsInvalidOrOversizedInspectionCopies(t *testing.T) {
 	}
 	if calls.Load() != 0 {
 		t.Fatalf("invalid requests reached upstream %d times", calls.Load())
+	}
+}
+
+func TestCodexAcceptsSmallZstdBodyWithLargeWindow(t *testing.T) {
+	payload := []byte(`{"model":"test","input":"hello","stream":true}`)
+	var wire bytes.Buffer
+	encoder, err := zstd.NewWriter(&wire, zstd.WithWindowSize(8<<20))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := encoder.Write(payload); err != nil {
+		t.Fatal(err)
+	}
+	if err := encoder.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	if err := encoder.Close(); err != nil {
+		t.Fatal(err)
+	}
+	var header zstd.Header
+	if err := header.Decode(wire.Bytes()); err != nil {
+		t.Fatal(err)
+	}
+	if header.WindowSize != 8<<20 {
+		t.Fatalf("test frame window=%d, want 8 MiB", header.WindowSize)
+	}
+	var calls atomic.Int32
+	upstream := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		calls.Add(1)
+		writer.Header().Set("Content-Type", "text/event-stream")
+		_, _ = io.WriteString(writer, codexSSE)
+	}))
+	defer upstream.Close()
+	server, cleanup := newTestProxyConfigured(t, upstream, upstream.URL+"/refresh", "", func(config *Config) {
+		config.EnableCodex = true
+		config.MaxBodyBytes = 1 << 20
+	})
+	defer cleanup()
+	response := codexRequest(t, server, wire.Bytes(), "zstd")
+	body, err := io.ReadAll(response.Body)
+	response.Body.Close()
+	if err != nil || response.StatusCode != http.StatusOK || calls.Load() != 1 {
+		t.Fatalf("status=%d calls=%d body=%s error=%v", response.StatusCode, calls.Load(), body, err)
 	}
 }
 

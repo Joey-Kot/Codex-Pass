@@ -28,6 +28,10 @@ go build -o codex-pass ./cmd/codex-pass
 
 代理模式需要通过 `--key` 或 `CODEXPASS_KEY` 至少配置一个本地 API Key。两种方式均支持用逗号分隔多个 Key，显式传入 `--key` 时使用命令行指定的整组 Key。`--codexpass-debug`、`--codexpass-sqlite` 和 `--listen` 可选。认证文件可作为位置参数传入，也可设置 `CODEXPASS_AUTH_FILE`。SQLite 目录和调试日志路径分别默认读取 `CODEXPASS_SQLITE` 和 `CODEXPASS_DEBUG`。命令行指定的路径优先。`--listen` 优先于 `CODEX_PROXY_LISTEN`，两者都未设置时默认监听 `127.0.0.1:8317`。如果改成非回环地址，程序会发出 TLS、访问控制和日志保护提示。
 
+`--scheduled-restart MINUTES` 或 `CODEXPASS_SCHEDULED_RESTART` 可设置定时重启周期，单位为分钟，默认 60 分钟，设置为 `0` 时关闭，命令行参数优先。每次启动后周期到期，再等待连续 1 分钟没有新请求且没有正在处理的请求才重启。流式请求和包括 `/healthz` 在内的所有 HTTP 请求均计入；新请求或未结束的请求会推迟重启。
+
+`--upstream-timeout SECONDS` 或 `CODEXPASS_UPSTREAM_TIMEOUT` 设置代理向上游发送请求、等待响应头和读取正文的等待超时，默认 300 秒，`0` 关闭；有数据持续到达的流式请求可以超过 300 秒。`--max-request-body MIB` 或 `CODEXPASS_MAX_REQUEST_BODY` 设置单个请求的正文上限，默认 128 MiB，原始请求和解压后的检查副本分别受限。两个参数均优先于环境变量；请求大小上限不等同于进程内存上限。
+
 `--codex` 默认关闭。启用后，`/v1` 仍然校验本地 Bearer Key。`/codex` 入口供 Codex 的内置 OpenAI Provider 使用。这个入口不校验本地 Key 或客户端携带的 ChatGPT 令牌，访问控制由监听地址或前置代理承担。两种方式的区别和客户端配置见下文“Codex 内置 OpenAI Provider”。
 
 建议把官方 Codex 或 CPA 的认证文件复制到专用目录，供 Codex-Pass 的代理和账户命令使用。同一文件的刷新由伴随锁协调。刷新后会原子写回认证文件实际所在的路径，权限为 `0600`。
