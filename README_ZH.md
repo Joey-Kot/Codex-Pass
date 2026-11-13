@@ -97,7 +97,7 @@ curl http://127.0.0.1:8317/v1/alpha/search \
 {
   "id": "d95493fa-2a91-4e1e-a1b1-934bca0fb441",
   "model": "gpt-6.1-sol",
-  "commands": {"search_query": [{"q": "Go context package", "domains": ["go.dev"]}]},
+  "commands": {"search_query": [{"q": "Rust Duration", "domains": ["doc.rust-lang.org"]}]},
   "settings": {"external_web_access": true}
 }
 JSON
@@ -307,25 +307,27 @@ codex-pass [COMMAND] --help
 
 ## 从源码构建
 
-使用 `go.mod` 指定的 Go 版本。SQLite 和压缩功能均使用纯 Go 实现。 [Go 模块配置](go.mod)
+使用 Rust 1.99.1 和本平台的 C 编译工具链。Cargo 会一并编译 SQLite 和 zstd。 [工具链配置](rust-toolchain.toml)
 
 ```bash
 git clone https://github.com/Joey-Kot/Codex-Pass.git
 cd Codex-Pass
-CGO_ENABLED=0 go build -trimpath -o codex-pass ./cmd/codex-pass
+rustup toolchain install 1.99.1 --profile minimal --component rustfmt --component clippy
+cargo build --release --locked
 ```
 
-Windows 下执行 `go build -trimpath -o codex-pass.exe ./cmd/codex-pass`。也可以运行以下检查验证源码。
+生成的程序位于 `target/release/codex-pass`，Windows 下文件名为 `codex-pass.exe`。可用以下命令检查源码。
 
 ```bash
-go test ./...
-go test -race ./...
-go vet ./...
+cargo fmt --all -- --check
+cargo clippy --locked --all-targets -- -D warnings
+cargo test --locked --all-targets
 ```
 
-生成发行压缩包时，指定目标操作系统和架构。系统支持 `linux`、`darwin` 和 `windows`，架构支持 `amd64` 和 `arm64`。GitHub Actions 使用同一个打包脚本。 [发布工作流](.github/workflows/build.yml)
+生成发行压缩包时，指定目标操作系统和架构。系统支持 `linux`、`darwin` 和 `windows`，架构支持 `amd64` 和 `arm64`。先安装对应的 Rust 目标和 C 工具链。例如，在 Linux x86_64 本机打包需要 `x86_64-unknown-linux-musl` 目标和 `musl-gcc`（Ubuntu 的 `musl-tools` 软件包）。GitHub Actions 使用同一个打包脚本。 [发布工作流](.github/workflows/build.yml)
 
 ```bash
+rustup target add --toolchain 1.99.1 x86_64-unknown-linux-musl
 ./scripts/package.sh linux amd64 v1.0.0
 ```
 

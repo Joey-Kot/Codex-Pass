@@ -1,0 +1,563 @@
+use axum::{
+    Router,
+    body::{Body, Bytes, to_bytes},
+    extract::Request,
+    http::{Method, StatusCode, header},
+    response::{IntoResponse, Response},
+    routing::post,
+};
+use codex_pass::{
+    auth::Pool,
+    debug::Logger,
+    proxy::{Config, router},
+    report::Store,
+};
+use rusqlite::Connection;
+use serde_json::{Value, json};
+use std::{
+    fs,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
+use tempfile::TempDir;
+use tokio::net::TcpListener;
+use tower::ServiceExt;
+
+const SSE: &str = ": heartbeat\r\n\r\nevent: response.completed\r\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_1\",\"status\":\"completed\",\"model\":\"served-model\",\"output\":[{\"type\":\"message\",\"content\":[{\"type\":\"output_text\",\"text\":\"Hello\"}]}],\"usage\":{\"input_tokens\":13,\"input_tokens_details\":{\"cached_tokens\":0},\"output_tokens\":4}}}\r\n\r\n";
+const PAYLOAD: &str = "{\n  \"model\":\"asked-model\",\"prompt_cache_key\":\"test-cache\",\"store\":false,\"stream\":true,\"input\":[]\n}";
+
+struct Fixture {
+    dir: TempDir,
+    proxy: Router,
+    store: Option<Store>,
+    task: tokio::task::JoinHandle<()>,
+}
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
+}
+impl Fixture {
+    async fn new(mock: Router, native: bool, logging: bool, max_body: usize) -> Self {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let upstream = format!("http://{}", listener.local_addr().unwrap());
+        let task = tokio::spawn(async move { axum::serve(listener, mock).await.unwrap() });
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("auth.json");
+        fs::write(&file, include_bytes!("../testdata/mock_auth.json")).unwrap();
+        let client = reqwest::Client::builder()
+            .no_proxy()
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .unwrap();
+        let pool =
+            Pool::with_endpoint(&[file], client.clone(), &format!("{upstream}/refresh")).unwrap();
+        let store = logging.then(|| Store::open(dir.path()).unwrap());
+        let proxy = router(Config {
+            keys: vec!["fixture-local-key".into()],
+            codex: native,
+            pool,
+            client,
+            max_body,
+            timeout: Duration::from_secs(3),
+            upstream,
+            store: store.clone(),
+            debug: logging.then(|| Logger::open(&dir.path().join("debug.jsonl")).unwrap()),
+        })
+        .unwrap();
+        Self {
+            dir,
+            proxy,
+            task,
+            store,
+        }
+    }
+    async fn request(&self, request: Request) -> Response {
+        self.proxy.clone().oneshot(request).await.unwrap()
+    }
+    fn db(&self) -> Connection {
+        Connection::open(self.dir.path().join("codex-pass.sqlite")).unwrap()
+    }
+}
+fn post_to(path: &str, body: impl Into<Body>) -> Request {
+    Request::post(path)
+        .header(header::AUTHORIZATION, "Bearer fixture-local-key")
+        .body(body.into())
+        .unwrap()
+}
+async fn bytes(r: Response) -> Bytes {
+    to_bytes(r.into_body(), usize::MAX).await.unwrap()
+}
+
+#[tokio::test]
+async fn responses_preserve_stream_bytes_and_record_terminal_usage() {
+    let mock = Router::new().route(
+        "/responses",
+        post(|r: Request| async move {
+            assert_eq!(r.headers()[header::AUTHORIZATION], "Bearer test-access");
+            assert_eq!(r.headers()["chatgpt-account-id"], "test-account");
+            assert_eq!(r.headers()["session-id"], "test-cache");
+            assert_eq!(r.headers()[header::ACCEPT_ENCODING], "identity");
+            assert_eq!(
+                to_bytes(r.into_body(), 1000).await.unwrap().as_ref(),
+                PAYLOAD.as_bytes()
+            );
+            (
+                [
+                    (header::CONTENT_TYPE, "text/event-stream"),
+                    (header::CACHE_CONTROL, "no-cache"),
+                ],
+                SSE,
+            )
+        }),
+    );
+    let f = Fixture::new(mock, true, true, 1024).await;
+    let mut req = post_to("/v1/responses", PAYLOAD);
+    req.headers_mut()
+        .insert("accept-encoding", "gzip".parse().unwrap());
+    let r = f.request(req).await;
+    assert_eq!(r.status(), StatusCode::OK);
+    assert_eq!(r.headers()["cache-control"], "no-cache");
+    assert_eq!(bytes(r).await, SSE);
+    let row=f.db().query_row("SELECT endpoint,model,outcome,input_tokens,cache_read_tokens,cache_write_tokens FROM request_logs",[],|r| Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,String>(2)?,r.get::<_,i64>(3)?,r.get::<_,i64>(4)?,r.get::<_,Option<i64>>(5)?))).unwrap();
+    assert_eq!(
+        row,
+        (
+            "responses".into(),
+            "served-model".into(),
+            "success".into(),
+            13,
+            0,
+            None
+        )
+    );
+    let path = f.dir.path().join("debug.jsonl");
+    let dump = tokio::time::timeout(Duration::from_secs(2), async {
+        loop {
+            let dump = fs::read_to_string(&path).unwrap();
+            if dump.contains("REQUEST_SUMMARY") {
+                break dump;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    assert!(!dump.contains("fixture-local-key") && !dump.contains("test-access"));
+    assert!(dump.contains("UPSTREAM_COMPLETED"));
+}
+
+#[tokio::test]
+async fn chat_aggregates_and_streams_openai_compatible_responses() {
+    let mock = Router::new().route(
+        "/responses",
+        post(|r: Request| async move {
+            let sent: Value =
+                serde_json::from_slice(&to_bytes(r.into_body(), 4096).await.unwrap()).unwrap();
+            assert_eq!(sent["stream"], true);
+            assert_eq!(sent["store"], false);
+            assert!(sent["input"].is_array());
+            ([(header::CONTENT_TYPE, "text/event-stream")], SSE)
+        }),
+    );
+    let f = Fixture::new(mock, false, false, 4096).await;
+    for stream in [false, true] {
+        let body = json!({"model":"x","messages":[{"role":"user","content":"Hi"}],"stream":stream,"stream_options":{"include_usage":true}});
+        let r = f
+            .request(post_to("/v1/chat/completions", body.to_string()))
+            .await;
+        assert_eq!(r.status(), 200);
+        let body = bytes(r).await;
+        if stream {
+            let output = String::from_utf8(body.to_vec()).unwrap();
+            assert!(output.contains("chat.completion.chunk"));
+            assert!(output.ends_with("data: [DONE]\n\n"));
+            assert!(output.contains("\"prompt_tokens\":13"));
+        } else {
+            let output: Value = serde_json::from_slice(&body).unwrap();
+            assert_eq!(output["choices"][0]["message"]["content"], "Hello");
+        }
+    }
+}
+
+#[tokio::test]
+async fn retries_compressed_native_tool_with_same_bytes_and_query() {
+    let observed = Arc::new(Mutex::new(Vec::new()));
+    let calls = observed.clone();
+    let mock = Router::new()
+        .route(
+            "/images/edits",
+            post(move |r: Request| {
+                let calls = calls.clone();
+                async move {
+                    let auth = r.headers()["authorization"].to_str().unwrap().to_owned();
+                    assert_eq!(r.uri().query(), Some("scope=a%2Fb&scope=c"));
+                    assert_eq!(r.headers()[header::CONTENT_ENCODING], "zstd");
+                    assert!(!r.headers().contains_key("x-private"));
+                    let body = to_bytes(r.into_body(), 1024).await.unwrap();
+                    calls.lock().unwrap().push((auth.clone(), body));
+                    if auth == "Bearer test-access" {
+                        (StatusCode::UNAUTHORIZED, "expired").into_response()
+                    } else {
+                        (
+                            StatusCode::CREATED,
+                            [("x-tool", "kept"), ("content-type", "application/json")],
+                            "{ \"ok\" : true }",
+                        )
+                            .into_response()
+                    }
+                }
+            }),
+        )
+        .route(
+            "/refresh",
+            post(|| async {
+                axum::Json(json!({"access_token":"new-access","refresh_token":"new-refresh"}))
+            }),
+        );
+    let f = Fixture::new(mock, true, true, 1024).await;
+    let wire = Bytes::from(zstd::encode_all(PAYLOAD.as_bytes(), 2).unwrap());
+    let req = Request::post("/codex/images/edits?scope=a%2Fb&scope=c")
+        .header("connection", "x-private, other")
+        .header("x-private", "drop")
+        .header("content-encoding", "zstd")
+        .header("authorization", "Bearer untrusted-client")
+        .body(Body::from(wire.clone()))
+        .unwrap();
+    let r = f.request(req).await;
+    assert_eq!(r.status(), 201);
+    assert_eq!(r.headers()["x-tool"], "kept");
+    assert_eq!(bytes(r).await, "{ \"ok\" : true }");
+    assert_eq!(
+        *observed.lock().unwrap(),
+        vec![
+            ("Bearer test-access".into(), wire.clone()),
+            ("Bearer new-access".into(), wire)
+        ]
+    );
+}
+
+#[tokio::test]
+async fn only_inference_routes_create_rows_and_models_keep_raw_query() {
+    let mock = Router::new().fallback(|r: Request| async move {
+        assert_eq!(r.method(), Method::GET);
+        assert_eq!(
+            r.uri().path_and_query().unwrap().as_str(),
+            "/models?x=a%2Fb&clien%74_version=0.166.0&x=h+j&client_version=custom"
+        );
+        (StatusCode::NOT_MODIFIED, [(header::ETAG, "fixture-etag")])
+    });
+    let f = Fixture::new(mock, true, true, 512).await;
+    for (method, path, upgrade, status) in [
+        ("GET", "/healthz", false, 200),
+        ("POST", "/v1/responses", false, 401),
+        ("GET", "/v1/responses", false, 405),
+        ("GET", "/codex/responses", true, 426),
+        ("POST", "/codex/unknown", false, 404),
+        (
+            "GET",
+            "/codex/models?x=a%2Fb&clien%74_version&x=h+j&client_version=custom",
+            false,
+            304,
+        ),
+    ] {
+        let mut req = Request::builder().method(method).uri(path);
+        if upgrade {
+            req = req.header("Upgrade", "websocket");
+        }
+        let r = f.request(req.body(Body::empty()).unwrap()).await;
+        assert_eq!(r.status(), status);
+        if status == 304 {
+            assert_eq!(r.headers()[header::ETAG], "fixture-etag");
+        }
+        bytes(r).await;
+    }
+    assert_eq!(
+        f.db()
+            .query_row("SELECT count(*) FROM request_logs", [], |r| r
+                .get::<_, i64>(0))
+            .unwrap(),
+        0
+    );
+}
+
+#[tokio::test]
+async fn invalid_or_oversized_requests_never_reach_upstream() {
+    let mock = Router::new().fallback(|| async { StatusCode::IM_A_TEAPOT });
+    let f = Fixture::new(mock, true, true, 128).await;
+    for (path, encoding, body, status) in [
+        ("/codex/responses", "br", vec![1], 415),
+        (
+            "/codex/images/edits",
+            "zstd",
+            zstd::encode_all(vec![b' '; 1000].as_slice(), 3).unwrap(),
+            400,
+        ),
+        ("/v1/chat/completions", "", vec![b' '; 200], 413),
+        ("/codex/responses", "gzip", vec![1, 2], 400),
+        (
+            "/codex/responses",
+            "",
+            b"{\"stream\":\"true\"}".to_vec(),
+            400,
+        ),
+    ] {
+        let mut req = post_to(path, body);
+        if !encoding.is_empty() {
+            req.headers_mut()
+                .insert(header::CONTENT_ENCODING, encoding.parse().unwrap());
+        }
+        assert_eq!(f.request(req).await.status(), status);
+    }
+    let count: i64 = f
+        .db()
+        .query_row(
+            "SELECT count(*) FROM request_logs WHERE outcome='failure'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(count, 5);
+    let off = Fixture::new(Router::new(), false, false, 128).await;
+    assert_eq!(
+        off.request(post_to("/codex/responses", "{}"))
+            .await
+            .status(),
+        404
+    );
+}
+
+#[tokio::test]
+async fn canceled_stream_closes_upstream_and_finishes_sqlite_record() {
+    use futures_util::StreamExt;
+    let closed = Arc::new(tokio::sync::Notify::new());
+    struct OnDrop(Arc<tokio::sync::Notify>);
+    impl Drop for OnDrop {
+        fn drop(&mut self) {
+            self.0.notify_one()
+        }
+    }
+    let observed = closed.clone();
+    let mock = Router::new().route(
+        "/responses",
+        post(move || {
+            let guard = OnDrop(observed.clone());
+            async move {
+                let stream = async_stream::stream! {
+                    let _guard=guard;
+                    yield Ok::<_,std::io::Error>(Bytes::from_static(b": keepalive\n\n"));
+                    std::future::pending::<()>().await;
+                };
+                Response::new(Body::from_stream(stream))
+            }
+        }),
+    );
+    let f = Fixture::new(mock, true, true, 1024).await;
+    let mut body = f
+        .request(post_to("/codex/responses", PAYLOAD))
+        .await
+        .into_body()
+        .into_data_stream();
+    assert_eq!(body.next().await.unwrap().unwrap(), ": keepalive\n\n");
+    drop(body);
+    tokio::time::timeout(Duration::from_secs(2), closed.notified())
+        .await
+        .expect("local cancel must drop upstream stream");
+    f.store.as_ref().unwrap().flush().await.unwrap();
+    let outcome: String = f
+        .db()
+        .query_row("SELECT outcome FROM request_logs", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(outcome, "canceled");
+}
+
+#[tokio::test]
+async fn response_failures_preserve_upstream_401_and_terminal_error_payload() {
+    let mock=Router::new().route("/responses",post(|r:Request|async move{
+        if r.headers().contains_key("x-test-expired"){
+            (StatusCode::UNAUTHORIZED,[("x-upstream","yes")]," original 401 ").into_response()
+        } else {
+            ([("content-type","text/event-stream")],"data: {\"type\":\"response.failed\",\"response\":{\"status\":\"failed\",\"usage\":{\"input_tokens\":23}},\"reason\":\"mock\"}\n\n").into_response()
+        }
+    })).route("/refresh",post(||async{StatusCode::BAD_REQUEST}));
+    let f = Fixture::new(mock, true, true, 1024).await;
+    let mut expired = post_to("/v1/responses", "{}");
+    expired
+        .headers_mut()
+        .insert("x-test-expired", "yes".parse().unwrap());
+    let denied = f.request(expired).await;
+    assert_eq!(denied.status(), 401);
+    assert_eq!(denied.headers()["x-upstream"], "yes");
+    assert_eq!(bytes(denied).await, " original 401 ");
+    let failed = f.request(post_to("/v1/responses", "{}")).await;
+    assert_eq!(failed.status(), 502);
+    let data: Value = serde_json::from_slice(&bytes(failed).await).unwrap();
+    assert_eq!(data["error"]["upstream"]["reason"], "mock");
+    let total: i64 = f
+        .db()
+        .query_row(
+            "SELECT sum(input_tokens) FROM request_logs WHERE outcome='failure'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(total, 23);
+}
+
+/// Keep the HTTP connection open after sending the upstream terminal event.
+/// The public API allows clients to finish at a protocol marker before EOF.
+fn mock_terminal_stream() -> Router {
+    Router::new().route(
+        "/responses",
+        post(|req: Request| async move {
+            let event = match req.headers().get("x-fixture").and_then(|h| h.to_str().ok()) {
+                Some("failed") => SSE
+                    .replace("response.completed", "response.failed")
+                    .replace("\"status\":\"completed\"", "\"status\":\"failed\""),
+                Some("canceled") => {
+                    SSE.replace("\"status\":\"completed\"", "\"status\":\"canceled\"")
+                }
+                _ => SSE.to_owned(),
+            };
+            let stream = async_stream::stream! {
+                yield Ok::<_, std::io::Error>(Bytes::from(event));
+                std::future::pending::<()>().await;
+            };
+            Response::new(Body::from_stream(stream))
+        }),
+    )
+}
+async fn stop_at_marker(response: Response, marker: &str) {
+    use futures_util::StreamExt;
+    let mut body = response.into_body().into_data_stream();
+    let mut data = Vec::new();
+    tokio::time::timeout(Duration::from_secs(2), async {
+        while let Some(chunk) = body.next().await {
+            data.extend_from_slice(&chunk.unwrap());
+            if data.windows(marker.len()).any(|w| w == marker.as_bytes()) {
+                return;
+            }
+        }
+        panic!("stream ended before marker {marker}");
+    })
+    .await
+    .unwrap();
+    drop(body);
+}
+async fn assert_terminal_usage(f: &Fixture, outcome: &str, error: Option<&str>) {
+    f.store.as_ref().unwrap().flush().await.unwrap();
+    let recorded = f.db().query_row("SELECT model, input_tokens, cache_read_tokens, output_tokens, outcome, error_kind FROM request_logs ORDER BY rowid DESC LIMIT 1", [], |r| {
+        Ok((r.get::<_,String>(0)?, r.get::<_,Option<i64>>(1)?, r.get::<_,Option<i64>>(2)?, r.get::<_,Option<i64>>(3)?, r.get::<_,String>(4)?, r.get::<_,Option<String>>(5)?))
+    }).unwrap();
+    assert_eq!(
+        recorded,
+        (
+            "served-model".to_string(),
+            Some(13),
+            Some(0),
+            Some(4),
+            outcome.to_owned(),
+            error.map(str::to_string)
+        )
+    );
+}
+#[tokio::test]
+async fn transparent_terminal_event_survives_drop_before_http_eof() {
+    let f = Fixture::new(mock_terminal_stream(), true, true, 4096).await;
+    for (path, value, marker, outcome, error) in [
+        (
+            "/codex/responses",
+            "ok",
+            "response.completed",
+            "success",
+            None,
+        ),
+        ("/v1/responses", "ok", "response.completed", "success", None),
+        (
+            "/v1/responses",
+            "failed",
+            "response.failed",
+            "failure",
+            Some("upstream_terminal"),
+        ),
+        (
+            "/codex/responses",
+            "canceled",
+            "response.completed",
+            "canceled",
+            Some("upstream_canceled"),
+        ),
+    ] {
+        let mut req = post_to(path, PAYLOAD);
+        req.headers_mut()
+            .insert("x-fixture", value.parse().unwrap());
+        stop_at_marker(f.request(req).await, marker).await;
+        assert_terminal_usage(&f, outcome, error).await;
+    }
+}
+#[tokio::test]
+async fn chat_terminal_usage_survives_drop_at_finish_reason_or_before_it() {
+    let f = Fixture::new(mock_terminal_stream(), false, true, 4096).await;
+    for (marker, outcome, error) in [
+        ("\"content\":\"Hello\"", "canceled", Some("client_canceled")),
+        ("\"finish_reason\":\"stop\"", "success", None),
+    ] {
+        let req=post_to("/v1/chat/completions",json!({
+            "model":"asked-model", "messages":[{"role":"user","content":"hello"}], "stream":true,
+            "stream_options":{"include_usage":true}
+        }).to_string());
+        stop_at_marker(f.request(req).await, marker).await;
+        assert_terminal_usage(&f, outcome, error).await;
+    }
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn sqlite_write_lock_does_not_pause_health_or_an_open_sse_stream() {
+    use futures_util::StreamExt;
+    use std::task::Poll;
+
+    let resume = Arc::new(tokio::sync::Notify::new());
+    let upstream = Router::new().route(
+        "/responses",
+        post({
+            let resume = resume.clone();
+            move || {
+                let resume = resume.clone();
+                async move {
+                    Body::from_stream(async_stream::stream! {
+                        yield Ok::<_, std::io::Error>(Bytes::from_static(b": first\n\n"));
+                        resume.notified().await;
+                        yield Ok(Bytes::from_static(b": second\n\n"));
+                    })
+                }
+            }
+        }),
+    );
+    let fixture = Fixture::new(upstream, true, true, 1024).await;
+    let mut open = fixture
+        .request(post_to("/v1/responses", PAYLOAD))
+        .await
+        .into_body()
+        .into_data_stream();
+    assert_eq!(open.next().await.unwrap().unwrap(), ": first\n\n");
+
+    let other_writer = fixture.db();
+    other_writer.execute_batch("BEGIN IMMEDIATE").unwrap();
+    let mut waiting = Box::pin(fixture.request(post_to("/v1/responses", PAYLOAD)));
+    // Poll the new inference request until it queues its starting row.
+    // A synchronous INSERT here would exhaust SQLite's busy timeout and fail.
+    assert!(matches!(
+        futures_util::poll!(waiting.as_mut()),
+        Poll::Pending
+    ));
+    let health = Request::get("/healthz").body(Body::empty()).unwrap();
+    assert_eq!(fixture.request(health).await.status(), StatusCode::OK);
+    resume.notify_one();
+    let frame = tokio::time::timeout(Duration::from_secs(1), open.next())
+        .await
+        .unwrap();
+    assert_eq!(frame.unwrap().unwrap(), ": second\n\n");
+
+    other_writer.execute_batch("ROLLBACK").unwrap();
+    assert_eq!(waiting.await.status(), StatusCode::OK);
+}

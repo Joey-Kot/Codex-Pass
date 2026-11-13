@@ -1,0 +1,55 @@
+[package]
+name = "codex-pass"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.99.1"
+license = "MIT"
+description = "Local Codex Responses and Chat Completions proxy"
+
+[dependencies]
+anyhow = "1"
+async-stream = "0.3"
+axum = { version = "0.8", features = ["http2"] }
+base64 = "0.22"
+bigdecimal = "0.4"
+bytes = "1"
+chrono = { version = "0.4", features = ["serde"] }
+flate2 = "1"
+futures-util = "0.3"
+http-body = "1"
+http-body-util = "0.1"
+hyper = { version = "=1.12.0", features = ["http1", "http2", "server"] }
+hyper-util = { version = "0.1", features = ["tokio", "service"] }
+mime = "0.3"
+percent-encoding = "2"
+regex = "1"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-native-roots", "http2", "stream", "json", "system-proxy"] }
+rusqlite = { version = "0.37", features = ["bundled"] }
+same-file = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["arbitrary_precision", "raw_value", "preserve_order"] }
+sha2 = "0.10"
+socket2 = "0.6"
+subtle = "2"
+tempfile = "3"
+tokio = { version = "1", features = ["full"] }
+uuid = { version = "1", features = ["v4"] }
+zstd = "0.13"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Networking_WinSock"] }
+
+# The HTTP/2 upload cancellation patch must stay paired with this exact version.
+[patch.crates-io]
+hyper = { path = "vendor/hyper" }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["test-util"] }
+tower = { version = "0.5", features = ["util"] }
+
+[profile.release]
+strip = true
+lto = "thin"

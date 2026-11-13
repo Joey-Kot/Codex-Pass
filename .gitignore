@@ -3,14 +3,7 @@
 /bin/
 /dist/
 *.exe
-*.test
-*.out
-
-# Go tooling
-/coverage.out
-/cover.out
-/cpu.pprof
-/mem.pprof
+/target/
 
 # Local diagnostics
 *.log

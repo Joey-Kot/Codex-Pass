@@ -1,19 +1,22 @@
 # codex-pass
 
-`codex-pass` 是一个 Codex Responses API 本地代理。代理使用 Go 实现，zstd 请求检查使用纯 Go 解码器，可选的 SQLite 请求统计使用纯 Go SQLite 驱动，不要求 CGO 或系统 SQLite 库。它提供 `POST /v1/responses`、`POST /v1/chat/completions`、`GET /v1/models` 和 `GET /healthz`，默认监听 `127.0.0.1:8317`。传入 `--codex` 可同时启用 Codex 专用的 `POST /codex/responses` 和 `GET /codex/models`。
+`codex-pass` 是一个 Codex Responses API 本地代理。代理使用 Rust 实现，构建时一并编译用于检查压缩请求的 zstd 和用于请求统计的 SQLite。它提供 `POST /v1/responses`、`POST /v1/chat/completions`、`GET /v1/models` 和 `GET /healthz`，默认监听 `127.0.0.1:8317`。传入 `--codex` 可同时启用 Codex 专用的 `POST /codex/responses` 和 `GET /codex/models`。
 
 `/v1/responses` 的设计目标是可审计的转发：流式请求和 SSE 内容按字节转发；非流式请求只把顶层 `stream` 改为 `true`，随后从 SSE 中提取 `response.completed.response`。`/v1/chat/completions` 会将 Chat 请求的 `messages` 转为 Responses `input`，再将上游 Responses 结果转为 Chat Completion：流式请求输出 Chat Completion SSE 块并以 `[DONE]` 结束，非流式请求输出一个 `chat.completion` JSON 对象。当前有五类显式兼容改写：字符串 `input` 包装为官方 Codex 使用的用户消息列表，顶层 `service_tier: "fast"` 映射为 `"priority"`，顶层 `store` 强制为布尔值 `false`，顶层 `temperature` 和 `prompt_cache_options` 会被删除，并删除任意嵌套位置的 `prompt_cache_breakpoint`。所有改写都会记录在 Debug 字段差异中；其他上游参数错误会原样返回，不会通过删除字段、改模型名或注入工具来“兼容”。
 
 ## 构建与测试
 
-需要 Go 1.27.3。
+使用 Rust 1.99.1 和本平台的 C 编译工具链。
 
 ```bash
-go test ./...
-go test -race ./...
-go vet ./...
-go build -o codex-pass ./cmd/codex-pass
+rustup toolchain install 1.99.1 --profile minimal --component rustfmt --component clippy
+cargo test --locked --all-targets
+cargo fmt --all -- --check
+cargo clippy --locked --all-targets -- -D warnings
+cargo build --release --locked
 ```
+
+默认输出路径为 `target/release/codex-pass`（Windows 为 `target/release/codex-pass.exe`）。以下示例假定二进制文件已复制到当前目录。
 
 ## 启动
 
@@ -169,7 +172,7 @@ curl http://127.0.0.1:8317/v1/responses \
   --data '{"model":"gpt-6-luna","stream":false,"input":"Hello"}'
 ```
 
-如果省略 `stream`，代理同样执行非流式聚合。流式请求不会解析、重排或重写上游 SSE；当 `input` 为字符串时，代理将其包装成 `[ { "type": "message", "role": "user", "content": [ { "type": "input_text", "text": "…" } ] } ]`。当 `service_tier` 为 `fast`、`store` 缺失或不为布尔 `false`、顶层出现 `temperature` 或 `prompt_cache_options`、或任意对象含 `prompt_cache_breakpoint` 时，代理也会重编码请求 JSON，执行对应改写，因此这些特例不保持请求体字节一致。`prompt_cache_key` 不受影响。非流式请求会处理多行 `data:`、`\r\n`、keepalive、任意 TCP 分块和大事件，且不使用 `bufio.Scanner`。
+如果省略 `stream`，代理同样执行非流式聚合。流式请求不会解析、重排或重写上游 SSE；当 `input` 为字符串时，代理将其包装成 `[ { "type": "message", "role": "user", "content": [ { "type": "input_text", "text": "…" } ] } ]`。当 `service_tier` 为 `fast`、`store` 缺失或不为布尔 `false`、顶层出现 `temperature` 或 `prompt_cache_options`、或任意对象含 `prompt_cache_breakpoint` 时，代理也会重编码请求 JSON，执行对应改写，因此这些特例不保持请求体字节一致。`prompt_cache_key` 不受影响。非流式请求会处理多行 `data:`、`\r\n`、keepalive、任意 TCP 分块和大事件。
 
 Chat Completions 请求示例：
 
@@ -218,7 +221,7 @@ Codex 自动请求 `/codex/models?client_version=...` 获取完整模型目录�
 可用本机官方 Codex 做隔离集成测试；测试使用临时客户端配置、虚拟登录凭据和本地模拟上游，不使用真实账号：
 
 ```bash
-CODEX_PASS_TEST_CODEX_BIN=/path/to/codex go test ./internal/proxy -run 'TestCodexBuiltinProviderWithRealClient|TestModelsCatalogWithCodexClient' -v
+CODEX_PASS_TEST_CODEX_BIN=/path/to/codex cargo test --locked --test codex_client -- --ignored
 ```
 
 ## Codex 模型目录
@@ -265,7 +268,7 @@ model_catalog_url = "http://127.0.0.1:8317/v1/models"
 
 日志中包含客户端与实际上游 JSON、请求头对照、自动字段差异、账号文件编号、缓存键、实际 session id、时延和上游 Usage。缓存计量会以 `absent`、`null`、`zero`、`positive`（以及异常负数）区分 `input_tokens`、`cached_tokens`、`cache_write_tokens`，从不自行推测。
 
-日志会脱敏 Bearer 凭证、`sk-...`、OAuth Access / Refresh / ID Token；脱敏仅发生在日志副本上，绝不会影响上游请求。日志写入由独立协程串行落盘并通过有界队列施加背压，不会静默丢失记录。
+日志会脱敏 Bearer 凭证、`sk-...`、OAuth Access / Refresh / ID Token；脱敏仅发生在日志副本上，绝不会影响上游请求。独立线程按顺序写入日志。队列满时，请求会等待写入，不会丢弃记录。
 
 通过 `--key` 设置的值会出现在进程参数中。可以从受保护的环境文件中设置 `CODEXPASS_KEY`。
 

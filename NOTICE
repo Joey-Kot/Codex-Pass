@@ -5,3 +5,7 @@ Copyright (C) 2026 Joey Kot <joey.kot.x@gmail.com>
 This project is licensed under the MIT License.
 
 See LICENSE for the full license text.
+
+This distribution includes a modified copy of the hyper HTTP library.
+Its MIT license and copyright notice are in vendor/hyper/LICENSE in the
+source tree and licenses/hyper-MIT.txt in packaged releases.

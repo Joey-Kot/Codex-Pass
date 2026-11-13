@@ -16,8 +16,8 @@ case "$target_os" in
   *) printf 'Unsupported operating system: %s\n' "$target_os" >&2; exit 2 ;;
 esac
 case "$target_arch" in
-  amd64) package_arch=x86_64 ;;
-  arm64) package_arch=arm64 ;;
+  amd64) package_arch=x86_64; rust_arch=x86_64 ;;
+  arm64) package_arch=arm64; rust_arch=aarch64 ;;
   *) printf 'Unsupported architecture: %s\n' "$target_arch" >&2; exit 2 ;;
 esac
 if [[ ! "$version" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]]; then
@@ -45,9 +45,25 @@ if [[ "$target_os" == windows ]]; then
   binary_name=codex-pass.exe
 fi
 
-CGO_ENABLED=0 GOOS="$target_os" GOARCH="$target_arch" \
-  go build -trimpath -ldflags='-s -w' -o "$package_dir/$binary_name" ./cmd/codex-pass
-cp -- README.md README_ZH.md Agents.md LICENSE NOTICE prices.example.json "$package_dir/"
+case "$target_os" in
+  linux)
+    rust_target="$rust_arch-unknown-linux-musl"
+    # On native Linux, use the musl wrapper for bundled C dependencies as well.
+    if [[ "$(uname -s)" == Linux && "$(uname -m)" == "$rust_arch" ]]; then
+      cc_var="CC_${rust_arch}_unknown_linux_musl"
+      export "$cc_var=${!cc_var:-musl-gcc}"
+    fi
+    ;;
+  darwin) rust_target="$rust_arch-apple-darwin" ;;
+  windows) rust_target="$rust_arch-pc-windows-msvc" ;;
+esac
+build_dir="${CARGO_TARGET_DIR:-target}"
+cargo build --locked --release --bin codex-pass --target "$rust_target" --target-dir "$build_dir"
+cp -- "$build_dir/$rust_target/release/$binary_name" "$package_dir/"
+
+cp -- README.md README_ZH.md LICENSE NOTICE prices.example.json "$package_dir/"
+mkdir -p -- "$package_dir/licenses"
+cp -- vendor/hyper/LICENSE "$package_dir/licenses/hyper-MIT.txt"
 if [[ "$target_os" == linux ]]; then
   mkdir -p -- "$package_dir/examples"
   cp -R -- examples/systemd "$package_dir/examples/"
@@ -58,11 +74,20 @@ if [[ "$target_os" == windows ]]; then
   archive="$output_dir/$archive_file"
   # Replace rather than update an older ZIP so removed files cannot linger.
   rm -f -- "$archive"
-  (cd "$staging_dir" && zip -qr "$archive" "$package_name")
+  if command -v zip >/dev/null; then
+    (cd "$staging_dir" && zip -qr "$archive" "$package_name")
+  else
+    (cd "$staging_dir" && 7z a -tzip "$archive" "$package_name" >/dev/null)
+  fi
 else
   archive_file="$archive_name.tar.gz"
   archive="$output_dir/$archive_file"
   tar -czf "$archive" -C "$staging_dir" "$package_name"
 fi
-(cd "$output_dir" && sha256sum "$archive_file" | tee "$archive_file.sha256")
+if command -v sha256sum >/dev/null; then
+  checksum=(sha256sum)
+else
+  checksum=(shasum -a 256)
+fi
+(cd "$output_dir" && "${checksum[@]}" "$archive_file" | tee "$archive_file.sha256")
 printf 'Built %s\n' "$archive"

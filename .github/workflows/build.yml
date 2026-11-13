@@ -16,50 +16,56 @@ concurrency:
 
 jobs:
   test:
-    name: Test and vet
+    name: Rust checks
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
-        with:
-          go-version-file: go.mod
-          cache-dependency-path: go.sum
-      - name: Test with race detection
-        run: go test -race ./...
-      - name: Vet
-        run: go vet ./...
+      - name: Install pinned Rust toolchain
+        run: rustup toolchain install 1.99.1 --profile minimal --component rustfmt --component clippy
+      - run: cargo fmt --all -- --check
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: cargo test --locked --all-targets
 
   build:
-    name: Package ${{ matrix.goos }}/${{ matrix.goarch }}
+    name: Package ${{ matrix.os }}/${{ matrix.arch }}
     needs: test
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
-        goos: [linux, darwin, windows]
-        goarch: [amd64, arm64]
+        include:
+          - { os: linux, arch: amd64, runner: ubuntu-24.04, target: x86_64-unknown-linux-musl }
+          - { os: linux, arch: arm64, runner: ubuntu-24.04-arm, target: aarch64-unknown-linux-musl }
+          - { os: darwin, arch: amd64, runner: macos-15-intel, target: x86_64-apple-darwin }
+          - { os: darwin, arch: arm64, runner: macos-15, target: aarch64-apple-darwin }
+          - { os: windows, arch: amd64, runner: windows-2025, target: x86_64-pc-windows-msvc }
+          - { os: windows, arch: arm64, runner: windows-11-arm, target: aarch64-pc-windows-msvc }
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
-        with:
-          go-version-file: go.mod
-          cache-dependency-path: go.sum
+      - name: Install target toolchain
+        run: rustup toolchain install 1.99.1 --profile minimal --target "${{ matrix.target }}"
+      - name: Install musl C compiler
+        if: matrix.os == 'linux'
+        run: sudo apt-get update && sudo apt-get install -y musl-tools
       - name: Build archive
         env:
-          TARGET_OS: ${{ matrix.goos }}
-          TARGET_ARCH: ${{ matrix.goarch }}
+          TARGET_OS: ${{ matrix.os }}
+          TARGET_ARCH: ${{ matrix.arch }}
           PACKAGE_VERSION: ${{ github.ref_type == 'tag' && github.ref_name || 'snapshot' }}
         run: ./scripts/package.sh "$TARGET_OS" "$TARGET_ARCH" "$PACKAGE_VERSION"
       - name: Upload package
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: codex-pass-${{ matrix.goos }}-${{ matrix.goarch }}
+          name: codex-pass-${{ matrix.os }}-${{ matrix.arch }}
           path: dist/*
           if-no-files-found: error
           compression-level: 0

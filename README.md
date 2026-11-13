@@ -97,7 +97,7 @@ curl http://127.0.0.1:8317/v1/alpha/search \
 {
   "id": "d95493fa-2a91-4e1e-a1b1-934bca0fb441",
   "model": "gpt-6.1-sol",
-  "commands": {"search_query": [{"q": "Go context package", "domains": ["go.dev"]}]},
+  "commands": {"search_query": [{"q": "Rust Duration", "domains": ["doc.rust-lang.org"]}]},
   "settings": {"external_web_access": true}
 }
 JSON
@@ -307,25 +307,27 @@ Use GNU-style long options. Pass values as `--option VALUE` or `--option=VALUE`.
 
 ## Build from source
 
-Use the Go version declared in `go.mod`. The build uses pure Go for SQLite and compression. [Go module](go.mod)
+Use Rust 1.99.1 and a C toolchain for your platform. Cargo builds SQLite and zstd from bundled sources. [Pinned toolchain](rust-toolchain.toml)
 
 ```bash
 git clone https://github.com/Joey-Kot/Codex-Pass.git
 cd Codex-Pass
-CGO_ENABLED=0 go build -trimpath -o codex-pass ./cmd/codex-pass
+rustup toolchain install 1.99.1 --profile minimal --component rustfmt --component clippy
+cargo build --release --locked
 ```
 
-On Windows, build with `go build -trimpath -o codex-pass.exe ./cmd/codex-pass`. To verify the source, run these checks.
+The executable is `target/release/codex-pass` (`codex-pass.exe` on Windows). To check the source, run the following commands.
 
 ```bash
-go test ./...
-go test -race ./...
-go vet ./...
+cargo fmt --all -- --check
+cargo clippy --locked --all-targets -- -D warnings
+cargo test --locked --all-targets
 ```
 
-To produce a release archive locally, run the packaging script with a target OS and architecture. Supported targets are `linux`, `darwin`, and `windows` with `amd64` or `arm64`. The GitHub Actions workflow uses the same packaging script. [Release workflow](.github/workflows/build.yml)
+To produce a release archive locally, run the packaging script with a target OS and architecture. Supported targets are `linux`, `darwin`, and `windows` with `amd64` or `arm64`. Install the Rust target and C toolchain for the requested platform first. For example, a native Linux x86_64 build uses the `x86_64-unknown-linux-musl` target and `musl-gcc` (the `musl-tools` package on Ubuntu). The GitHub Actions workflow uses the same packaging script. [Release workflow](.github/workflows/build.yml)
 
 ```bash
+rustup target add --toolchain 1.99.1 x86_64-unknown-linux-musl
 ./scripts/package.sh linux amd64 v1.0.0
 ```
 
