@@ -4,6 +4,30 @@
   "service_tier": "standard",
   "context_threshold": 272000,
   "models": {
+    "gpt-6.2-sol": {
+      "short_context": {
+        "input": 0.000002,
+        "cached_input": 0.0000001,
+        "output": 0.00001
+      },
+      "long_context": {
+        "input": 0.000004,
+        "cached_input": 0.0000002,
+        "output": 0.000015
+      }
+    },
+    "gpt-6.2-astra": {
+      "short_context": {
+        "input": 0.000008,
+        "cached_input": 0.0000004,
+        "output": 0.00004
+      },
+      "long_context": {
+        "input": 0.000016,
+        "cached_input": 0.0000008,
+        "output": 0.00006
+      }
+    },
     "gpt-6-astra": {
       "short_context": {
         "input": 0.00001,
