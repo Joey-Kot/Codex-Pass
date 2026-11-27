@@ -35,6 +35,7 @@ const SHUTDOWN_GRACE: Duration = Duration::from_secs(15);
 pub struct Server {
     pub listener: TcpListener,
     pub router: Router,
+    pub web: Option<(TcpListener, Router)>,
     pub usage: Option<Store>,
 }
 
@@ -82,6 +83,7 @@ where
         let Server {
             listener,
             router,
+            web,
             usage,
         } = match prepared {
             Ok(server) => server,
@@ -90,7 +92,14 @@ where
                 return code;
             }
         };
-        let result = serve(listener, router, options.restart_interval, stop.as_mut()).await;
+        let result = serve(
+            listener,
+            router,
+            web,
+            options.restart_interval,
+            stop.as_mut(),
+        )
+        .await;
         // Dropped SSE bodies can still have final usage records queued. Drain
         // the writer after the connections and before handing off the process.
         if let Some(usage) = usage {
@@ -339,12 +348,15 @@ async fn accept_with_retry(listener: &impl Accept) -> io::Result<TcpStream> {
 async fn serve(
     listener: impl Accept,
     mut router: Router,
+    mut web: Option<(TcpListener, Router)>,
     interval: Duration,
     mut stop: Pin<&mut impl Future<Output = ()>>,
 ) -> io::Result<bool> {
     let activity = Activity::new();
     if !interval.is_zero() {
-        router = router.layer(middleware::from_fn_with_state(activity.clone(), track));
+        let tracking = middleware::from_fn_with_state(activity.clone(), track);
+        router = router.layer(tracking.clone());
+        web = web.map(|(listener, router)| (listener, router.layer(tracking)));
         eprintln!(
             "scheduled restart enabled every {} minute(s), followed by a 1m request-free period",
             interval.as_secs() / 60
@@ -360,41 +372,60 @@ async fn serve(
     let mut tasks = JoinSet::new();
     let (shutdown, draining) = watch::channel(());
     let mut accepting = Box::pin(accept_with_retry(&listener));
+    let accept_web = || async {
+        let Some((listener, router)) = &web else {
+            return pending().await;
+        };
+        Ok((accept_with_retry(listener).await?, router.clone()))
+    };
+    let mut accepting_web = Box::pin(accept_web());
     let mut restarting = loop {
-        tokio::select! {
+        let (socket, router) = tokio::select! {
             biased;
             _ = &mut stop => break false,
             _ = &mut due => break true,
-            Some(_) = tasks.join_next(), if !tasks.is_empty() => {},
-            connection = &mut accepting => {
-                let socket = connection?;
-                accepting.set(accept_with_retry(&listener));
-                if let Err(e) = socket.set_nodelay(true) {
-                    eprintln!("setting TCP_NODELAY: {e}");
-                }
-                let router = router.clone();
-                let mut draining = draining.clone();
-                tasks.spawn(async move {
-                    let mut http = hyper::server::conn::http1::Builder::new();
-                    let timer = headers::HeaderTimer::default();
-                    http.timer(timer.clone())
-                        .header_read_timeout(headers::READ_TIMEOUT)
-                        .max_buf_size(1 << 20);
-                    let connection = http.serve_connection(TokioIo::new(headers::ObservedSocket(socket, timer)), TowerToHyperService::new(router));
-                    tokio::pin!(connection);
-                    tokio::select! {
-                        result = &mut connection => result,
-                        _ = draining.changed() => {
-                            connection.as_mut().graceful_shutdown();
-                            connection.await
-                        }
+            Some(_) = tasks.join_next(), if !tasks.is_empty() => continue,
+            connection = async {
+                tokio::select! {
+                    result = &mut accepting => {
+                        accepting.set(accept_with_retry(&listener));
+                        result.map(|socket| (socket, router.clone()))
                     }
-                });
-            }
+                    result = &mut accepting_web => {
+                        accepting_web.set(accept_web());
+                        result
+                    }
+                }
+            } => connection?,
+        };
+        if let Err(e) = socket.set_nodelay(true) {
+            eprintln!("setting TCP_NODELAY: {e}");
         }
+        let mut draining = draining.clone();
+        tasks.spawn(async move {
+            let mut http = hyper::server::conn::http1::Builder::new();
+            let timer = headers::HeaderTimer::default();
+            http.timer(timer.clone())
+                .header_read_timeout(headers::READ_TIMEOUT)
+                .max_buf_size(1 << 20);
+            let connection = http.serve_connection(
+                TokioIo::new(headers::ObservedSocket(socket, timer)),
+                TowerToHyperService::new(router),
+            );
+            tokio::pin!(connection);
+            tokio::select! {
+                result = &mut connection => result,
+                _ = draining.changed() => {
+                    connection.as_mut().graceful_shutdown();
+                    connection.await
+                }
+            }
+        });
     };
     drop(accepting);
+    drop(accepting_web);
     drop(listener);
+    drop(web);
     drop(shutdown);
     if restarting {
         eprintln!("scheduled restart: no requests remain; shutting down");
@@ -496,7 +527,7 @@ mod tests {
                 let _ = signal.await;
             };
             tokio::pin!(wait);
-            serve(listener, app, Duration::ZERO, wait.as_mut()).await
+            serve(listener, app, None, Duration::ZERO, wait.as_mut()).await
         });
         client
             .write_all(b"GET / HTTP/1.1\r\nHost: localhost\r\n\r\n")

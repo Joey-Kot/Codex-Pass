@@ -1,8 +1,26 @@
 use anyhow::{Context, Result, ensure};
 use bigdecimal::{BigDecimal, RoundingMode};
 use serde::Deserialize;
-use serde_json::value::RawValue;
+use serde_json::{Value, value::RawValue};
 use std::{collections::HashMap, fs, path::Path, str::FromStr};
+
+const BUILTIN: &[u8] = include_bytes!("../../prices.example.json");
+
+fn apply_overrides(base: &mut Value, supplied: Value) -> Result<()> {
+    match supplied {
+        Value::Object(fields) => {
+            if !base.is_object() {
+                *base = Value::Object(Default::default());
+            }
+            for (key, value) in fields {
+                apply_overrides(&mut base[key], value)?;
+            }
+        }
+        Value::Array(_) => anyhow::bail!("unexpected array in price overrides"),
+        value => *base = value,
+    }
+    Ok(())
+}
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -53,7 +71,7 @@ impl RatesFile {
     }
 }
 
-pub(super) struct Prices {
+pub struct Prices {
     pub currency: String,
     pub service_tier: String,
     threshold: i64,
@@ -61,14 +79,37 @@ pub(super) struct Prices {
 }
 
 impl Prices {
+    pub fn builtin() -> Self {
+        Self::parse(None).expect("invalid built-in price table")
+    }
+
+    pub fn resolve(path: Option<&Path>) -> Result<Self> {
+        match path {
+            Some(path) => Self::load(path),
+            None => Ok(Self::builtin()),
+        }
+    }
+
     pub fn load(path: &Path) -> Result<Self> {
         let data =
             fs::read(path).with_context(|| format!("open price table {}", path.display()))?;
-        Self::parse(&data).with_context(|| format!("read price table {}", path.display()))
+        Self::parse(Some(&data)).with_context(|| format!("read price table {}", path.display()))
     }
 
-    fn parse(data: &[u8]) -> Result<Self> {
-        let f: PriceFile = serde_json::from_slice(data).context("invalid price table JSON")?;
+    fn parse(overrides: Option<&[u8]>) -> Result<Self> {
+        let mut table: Value = serde_json::from_slice(BUILTIN)?;
+        if let Some(data) = overrides {
+            let patch: Value = serde_json::from_slice(data).context("invalid price table JSON")?;
+            ensure!(patch.is_object(), "price overrides must be a JSON object");
+            if let Some(currency) = patch["currency"].as_str()
+                && Some(currency.trim()) != table["currency"].as_str()
+            {
+                // Default rates are denominated in the built-in currency.
+                table["models"] = Value::Object(Default::default());
+            }
+            apply_overrides(&mut table, patch)?;
+        }
+        let f: PriceFile = serde_json::from_value(table).context("invalid price table JSON")?;
         ensure!(!f.currency.trim().is_empty(), "currency is required");
         ensure!(
             f.unit == "per_token",
@@ -163,24 +204,25 @@ impl PriceTotal {
         }
     }
 
+    pub fn amount_display(&self, table: &Prices) -> Option<String> {
+        (self.priced > 0 || self.missing == 0).then(|| table.format(&self.amount))
+    }
+
     pub fn format(&self, table: &Prices) -> String {
-        if self.missing == 0 {
-            return table.format(&self.amount);
+        let mut text = self.amount_display(table).unwrap_or_else(|| "-".into());
+        if self.missing > 0 {
+            text.push_str(" (partial)");
         }
-        if self.priced == 0 {
-            return "- (partial)".into();
-        }
-        format!("{} (partial)", table.format(&self.amount))
+        text
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    const EXAMPLE: &[u8] = include_bytes!("../../prices.example.json");
     #[test]
     fn tier_boundary_cached_rates_and_exact_rounding() {
-        let prices = Prices::parse(EXAMPLE).unwrap();
+        let prices = Prices::resolve(None).unwrap();
         for (input, expected) in [(272000, "2.59"), (272001, "5.15502")] {
             assert_eq!(
                 prices
@@ -215,10 +257,76 @@ mod tests {
 
     #[test]
     fn reject_unknown_and_invalid_rates() {
-        let fixture = std::str::from_utf8(EXAMPLE).unwrap();
+        let fixture = std::str::from_utf8(BUILTIN).unwrap();
         for bad in ["null", "-0.01", r#""0.01""#] {
-            assert!(Prices::parse(fixture.replacen("0.00001", bad, 1).as_bytes()).is_err());
+            assert!(Prices::parse(Some(fixture.replacen("0.00001", bad, 1).as_bytes())).is_err());
         }
-        assert!(Prices::parse(fixture.replacen("cached_input", "typo", 1).as_bytes()).is_err());
+        assert!(
+            Prices::parse(Some(fixture.replacen("cached_input", "typo", 1).as_bytes())).is_err()
+        );
+    }
+
+    #[test]
+    fn overrides_change_only_supplied_rates_and_add_complete_models() {
+        let defaults = Prices::builtin();
+        let data = br#"{
+            "context_threshold": 20,
+            "models": {
+                "gpt-6-astra": {"short_context": {"cached_input": 0.12345678901234567890123456789}},
+                "custom": {
+                    "short_context": {"input": 1, "cached_input": 0, "output": 3},
+                    "long_context": {"input": 4, "cached_input": 0, "output": 6}
+                }
+            }
+        }"#;
+        let prices = Prices::parse(Some(data)).unwrap();
+        let cost = |table: &Prices, model: &str, input, cache, output| {
+            table
+                .cost(model, Some(input), Some(cache), Some(output))
+                .unwrap()
+        };
+        assert_eq!(
+            cost(&prices, "gpt-6-astra", 2, 1, 1),
+            BigDecimal::from_str("0.12351678901234567890123456789").unwrap()
+        );
+        assert_eq!(
+            cost(&prices, "gpt-6-astra", 21, 0, 0),
+            BigDecimal::from_str("0.00042").unwrap()
+        );
+        assert_eq!(
+            cost(&prices, "gpt-6-luna", 2, 1, 3),
+            cost(&defaults, "gpt-6-luna", 2, 1, 3)
+        );
+        assert_eq!(cost(&prices, "custom", 21, 1, 2), BigDecimal::from(92));
+    }
+
+    #[test]
+    fn currency_overrides_require_rates_in_the_new_currency() {
+        let data = br#"{"currency":"EUR","models":{"custom":{
+            "short_context":{"input":1,"cached_input":0,"output":2},
+            "long_context":{"input":3,"cached_input":0,"output":4}
+        }}}"#;
+        let prices = Prices::parse(Some(data)).unwrap();
+        assert_eq!(prices.currency, "EUR");
+        assert!(
+            prices
+                .cost("gpt-6-astra", Some(1), Some(0), Some(0))
+                .is_none()
+        );
+        assert_eq!(
+            prices.format(&prices.cost("custom", Some(1), Some(0), Some(2)).unwrap()),
+            "EUR 5.00"
+        );
+        for invalid in [
+            r#"{"currency":"EUR"}"#,
+            r#"{"currency":"EUR","models":{"gpt-6-astra":{"short_context":{"input":1}}}}"#,
+            r#"{"models":{"new":{"short_context":{"input":1}}}}"#,
+            r#"{"models":{"gpt-6-astra":{"short_context":[1,2,3]}}}"#,
+        ] {
+            assert!(
+                Prices::parse(Some(invalid.as_bytes())).is_err(),
+                "{invalid}"
+            );
+        }
     }
 }

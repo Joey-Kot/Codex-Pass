@@ -1,8 +1,10 @@
 # codex-pass
 
-`codex-pass` 是一个 Codex Responses API 本地代理。代理使用 Rust 实现，构建时一并编译用于检查压缩请求的 zstd 和用于请求统计的 SQLite。它提供 `POST /v1/responses`、`POST /v1/chat/completions`、`GET /v1/models` 和 `GET /healthz`，默认监听 `127.0.0.1:8317`。传入 `--codex` 可同时启用 Codex 专用的 `POST /codex/responses` 和 `GET /codex/models`。
+`codex-pass` 是一个 Codex Responses API 本地代理。代理使用 Rust 实现，构建时一并编译用于检查压缩请求的 zstd 和用于请求统计的 SQLite。默认监听 `127.0.0.1:8317`，提供 `POST /v1/responses`、`POST /v1/chat/completions` 和 `GET /v1/models`。传入 `--codex` 可同时启用 Codex 专用的 `POST /codex/responses` 和 `GET /codex/models`。两个入口也提供下文列出的独立搜索与图像路由。`GET /healthz` 无需认证，返回 HTTP 200 和 `{"status":"ok"}`。
 
-`/v1/responses` 的设计目标是可审计的转发：流式请求和 SSE 内容按字节转发；非流式请求只把顶层 `stream` 改为 `true`，随后从 SSE 中提取 `response.completed.response`。`/v1/chat/completions` 会将 Chat 请求的 `messages` 转为 Responses `input`，再将上游 Responses 结果转为 Chat Completion：流式请求输出 Chat Completion SSE 块并以 `[DONE]` 结束，非流式请求输出一个 `chat.completion` JSON 对象。当前有五类显式兼容改写：字符串 `input` 包装为官方 Codex 使用的用户消息列表，顶层 `service_tier: "fast"` 映射为 `"priority"`，顶层 `store` 强制为布尔值 `false`，顶层 `temperature` 和 `prompt_cache_options` 会被删除，并删除任意嵌套位置的 `prompt_cache_breakpoint`。所有改写都会记录在 Debug 字段差异中；其他上游参数错误会原样返回，不会通过删除字段、改模型名或注入工具来“兼容”。
+`/v1/responses` 的流式模式按字节转发上游 SSE。非流式模式向上游发送 `stream: true`，再从 SSE 中提取 `response.completed.response`。两种模式都应用显式兼容改写，包括把字符串 `input` 包装为 Codex 用户消息列表，把 `service_tier: "fast"` 映射为 `"priority"`，设置 `store: false`，删除顶层的 `temperature` 和 `prompt_cache_options`，以及删除任意位置的 `prompt_cache_breakpoint`。Debug 日志记录这些改写，其他上游参数错误按原响应返回。
+
+`/v1/chat/completions` 将 `messages` 转为 Responses `input`，再将上游结果转为 Chat Completions 格式。流式模式输出 SSE 并以 `[DONE]` 结束，非流式模式返回一个 `chat.completion` JSON 对象。
 
 ## 构建与测试
 
@@ -29,15 +31,19 @@ cargo build --release --locked
   /path/to/copied-auth.json
 ```
 
-代理模式需要通过 `--key` 或 `CODEXPASS_KEY` 至少配置一个本地 API Key。两种方式均支持用逗号分隔多个 Key，显式传入 `--key` 时使用命令行指定的整组 Key。`--codexpass-debug`、`--codexpass-sqlite` 和 `--listen` 可选。认证文件可作为位置参数传入，也可设置 `CODEXPASS_AUTH_FILE`。SQLite 目录和调试日志路径分别默认读取 `CODEXPASS_SQLITE` 和 `CODEXPASS_DEBUG`。命令行指定的路径优先。`--listen` 优先于 `CODEX_PROXY_LISTEN`，两者都未设置时默认监听 `127.0.0.1:8317`。如果改成非回环地址，程序会发出 TLS、访问控制和日志保护提示。
+代理模式需要通过 `--key` 或 `CODEXPASS_KEY` 至少配置一个本地 API Key。两种方式均支持用逗号分隔多个 Key，显式传入 `--key` 时使用命令行指定的整组 Key。认证文件可作为位置参数传入，也可设置 `CODEXPASS_AUTH_FILE`。环境变量中的多个路径在 Linux 和 macOS 上以 `:` 分隔，在 Windows 上以 `;` 分隔。位置参数覆盖环境变量中的整组路径。
 
-`--scheduled-restart MINUTES` 或 `CODEXPASS_SCHEDULED_RESTART` 可设置定时重启周期，单位为分钟，默认 60 分钟，设置为 `0` 时关闭，命令行参数优先。每次启动后周期到期，再等待连续 1 分钟没有新请求且没有正在处理的请求才重启。流式请求和包括 `/healthz` 在内的所有 HTTP 请求均计入；新请求或未结束的请求会推迟重启。
+SQLite 目录和调试日志路径分别默认读取 `CODEXPASS_SQLITE` 和 `CODEXPASS_DEBUG`。使用 `--codexpass-sqlite` 或 `--codexpass-debug` 可覆盖对应路径，显式传入空值 `--codexpass-sqlite=` 或 `--codexpass-debug=` 可关闭本次启动的对应日志。`--listen` 优先于 `CODEXPASS_PROXY_LISTEN`，默认监听 `127.0.0.1:8317`。如果改成非回环地址，程序会发出 TLS、访问控制和日志保护提示。
 
-`--upstream-timeout SECONDS` 或 `CODEXPASS_UPSTREAM_TIMEOUT` 设置代理向上游发送请求、等待响应头和读取正文的等待超时，默认 300 秒，`0` 关闭；有数据持续到达的流式请求可以超过 300 秒。`--max-request-body MIB` 或 `CODEXPASS_MAX_REQUEST_BODY` 设置单个请求的正文上限，默认 128 MiB，原始请求和解压后的检查副本分别受限。两个参数均优先于环境变量；请求大小上限不等同于进程内存上限。
+systemd 部署可参考仓库中的环境文件。[systemd 环境变量示例](examples/systemd/codex-pass.env.example)
+
+`--scheduled-restart MINUTES` 或 `CODEXPASS_SCHEDULED_RESTART` 可设置定时重启周期，单位为分钟，默认 60 分钟，设置为 `0` 时关闭，命令行参数优先。每次启动后周期到期，再等待连续 1 分钟没有新请求且没有正在处理的请求才重启。代理和网页监听的 HTTP 请求都计入，包括流式响应、`/healthz` 和网页日志下载。
+
+`--upstream-timeout SECONDS` 或 `CODEXPASS_UPSTREAM_TIMEOUT` 设置代理发送请求的空闲超时、等待响应头的超时和读取正文的空闲超时，默认 300 秒，`0` 关闭。持续产生数据的流式请求可以超过该时长。代理也将该值用于单次 OAuth 刷新请求的总超时。`--max-request-body MIB` 或 `CODEXPASS_MAX_REQUEST_BODY` 设置单个请求的正文上限，默认 128 MiB，原始请求和解压后的检查副本分别受限。两个参数均优先于环境变量。
 
 `--codex` 默认关闭。启用后，`/v1` 仍然校验本地 Bearer Key。`/codex` 入口供 Codex 的内置 OpenAI Provider 使用。这个入口不校验本地 Key 或客户端携带的 ChatGPT 令牌，访问控制由监听地址或前置代理承担。两种方式的区别和客户端配置见下文“Codex 内置 OpenAI Provider”。
 
-建议把官方 Codex 或 CPA 的认证文件复制到专用目录，供 Codex-Pass 的代理和账户命令使用。同一文件的刷新由伴随锁协调。刷新后会原子写回认证文件实际所在的路径，权限为 `0600`。
+建议把官方 Codex 或 CPA 的认证文件复制到专用目录，供 Codex-Pass 的代理和账户命令使用。同一文件的刷新由旁边的 `.codex-pass.lock` 后缀文件协调。新令牌会原子写回认证文件实际所在的路径，需要父目录可写。Unix 上写回文件的权限为 `0600`。
 
 支持两类明确格式：
 
@@ -50,16 +56,18 @@ cargo build --release --locked
 
 通过 `--codexpass-sqlite DIR` 或 `CODEXPASS_SQLITE` 指定目录后，代理会创建并写入 `DIR/codex-pass.sqlite`。
 
-数据库记录每一条已通过本地 API Key 校验的 `/v1/responses` 和 `/v1/chat/completions` 请求，以及启用 `--codex` 后的 `/codex/responses` 请求。不记录模型目录、`/healthz`、未知路径、WebSocket 连接探测或未通过 `/v1` 认证的流量。每条记录包含：请求开始、结束时间，模型名，输入 Token、缓存写入 Token、缓存读取 Token、输出 Token、思考 Token，以及请求中的 `reasoning.effort`（Chat 请求也兼容 `reasoning_effort`）。请求正文、响应正文、认证信息和缓存键不会写入 SQLite。
+数据库记录通过各自路由访问检查的推理、搜索和图像请求。不记录模型目录、`/healthz`、未知路径、WebSocket 连接探测或未通过 `/v1` 认证的流量。每条记录包含请求 ID、接口、开始和结束时间、模型名、请求结果和错误类型，以及输入、缓存写入、缓存读取、输出、推理 Token 数。推理强度保存为 `reasoning_effort`，优先读取请求中的 `reasoning.effort`，也接受顶层 `reasoning_effort`。请求正文、响应正文、认证信息和缓存键不会写入 SQLite。
 
-模型优先使用上游最终响应中的模型名；请求在取得最终响应前失败时，使用客户端请求中的模型名。未由上游返回的用量字段会保存为 `NULL`，汇总只累加上游实际提供的数字，不会推断为零。
+`first_token_ms` 记录从代理开始处理请求到收到上游首个非空输出增量的毫秒数。文本、推理内容和工具参数等生成增量都可作为首 Token。代理打开旧数据库写入时会添加该列，旧记录以及未观测到首个生成增量的请求保留 `NULL`。面板可直接读取旧版数据库。
 
-请求结果分为以下互斥状态：
+模型优先使用上游最终响应中的模型名，缺少时使用客户端请求中的模型名。缺失的用量字段保留 `NULL`，汇总只累加实际收到的有效数字。
 
-- 成功：上游正常完成 `response.completed`。
-- 取消：客户端请求上下文已取消，或上游最终状态为 `canceled` / `cancelled`。
-- 失败：未正常完成且不属于取消，例如上游错误、网络中断、SSE 提前结束、响应解析失败或转换失败。
-- 未结束：进程异常停止前已经开始、但尚未写入最终状态的记录。
+请求结果有四种互斥状态。
+
+- **成功**对应上游正常完成的 SSE `response.completed` 或 JSON 结果。
+- **取消**对应客户端在结果确定前取消请求，或上游最终状态为 `canceled` / `cancelled`。
+- **失败**包括上游错误、网络中断、SSE 提前结束以及响应解析或转换失败。
+- **未结束**包括正在运行的请求，以及进程异常停止时尚未写入最终结果的请求。
 
 使用 `sum` 子命令查询数据库，不会启动代理，也不要求 `--key` 或 Auth File：
 
@@ -108,6 +116,7 @@ CODEXPASS_SQLITE=./usage ./codex-pass req --models gpt-6-astra,gpt-6-luna --num 
 | `Input` | 输入 Token 数，括号内为缓存命中 Token 数，如 `56.51K ( 49.52K )`。 |
 | `Output` | 输出 Token 数，括号内为思考 Token 数，如 `500 ( 200 )`。 |
 | `Cache hit` | 缓存命中 Token 数 ÷ 输入 Token 数，以百分比显示，保留 2 位小数。 |
+| `Price` | 按价格表估算的单条请求金额。 |
 
 默认按请求开始时间降序排列，最近的请求在前。`req --asc` 改为升序，`req --desc` 显式指定降序；这两个专属参数放在 `req` 后面，不能同时启用。时间戳相同时按请求 ID 确定顺序。
 
@@ -119,24 +128,46 @@ CODEXPASS_SQLITE=./usage ./codex-pass req --models gpt-6-astra,gpt-6-luna --num 
 
 数据库内部使用 UTC Unix 毫秒保存请求时间。SQLite 启用 WAL，因此代理运行时可以执行独立的 `sum` 或 `req` 查询。`req` 的两张表从同一数据库快照读取，确保请求次数与明细一致。
 
+### 网页日志查询
+
+网页面板默认关闭。启动代理时设置 `CODEXPASS_WEB_ENABLE=true` 开启。`CODEXPASS_WEB_LISTEN` 指定独立的监听地址，默认为 `127.0.0.1:8888`。面板通过 HTTP 提供，无需登录。经带认证的反向代理访问回环监听时，将转发的 `Host` 设为回环监听地址。面板以只读方式查询配置的 SQLite 请求日志，未开启日志时会显示配置提示。
+
+Usage、Request logs、Endpoints、Models 和 Performance 默认显示最近 24 小时。时间筛选支持「全部时间」、最近 1 小时、24 小时、7 天、30 天及自定义范围。自定义时间使用代理所在机器的本地时区，可选择或输入 `YYYY-MM-DD HH:MM:SS`，也可只填一端。截止时间包含所选秒，日期未指定时间时按当天的起止时间处理。同一浏览器标签页会记住每个页面上次成功应用的筛选，「重置」恢复当前页默认值。
+
+面板默认使用英语和亮色主题。顶栏可切换亮色或暗色，以及英语、简体中文、法语、德语、意大利语或日语，浏览器会保存这两项偏好。
+
+- **Overview** 展示最近 24 小时的请求数和各模型的成功率，以及最近 24 小时和全部历史的估算金额。配额区域按账号显示 Codex 配额周期的剩余百分比和下次重置时间。
+- **Usage** 可按时间、多个模型、接口和请求结果筛选。模型表显示 Token 用量、平均 TPS 和平均首 Token 延迟，点击模型可查看对应请求。下方的饼图展示各模型的请求量占比，三张折线图分别展示请求量、Token 消耗和缓存命中率。Token 图的总量、输入、缓存读取、输出四条线可独立开关。总量为输入与输出之和，输入已包含缓存读取量。缓存命中率只使用同时上报有效输入和缓存读取量的请求。
+- **Request logs** 支持时间、多个模型和请求结果筛选。明细表按开始时间排序，每页可显示 10、25、50 或 100 条，默认 25 条。`Duration` 后显示 TPS 和首 Token 延迟（TTFT，毫秒）。CSV 导出和 **Copy as Markdown** 都按当前排序导出全部匹配记录。
+- **Endpoints 和 Models** 按接口和模型汇总所选时段的请求及结果。点击接口或模型可查看同一时段的请求日志。
+- **Outcomes** 展示全部历史中各请求结果的数量、占比和最近一次请求时间，可点击结果查看明细。
+- **Performance** 按模型列出 TPS 和首 Token 延迟的 P50、P75、P90、P95、P99，分别使用各自有测量值的请求并作线性插值。整体饼图展示已结束请求的成功、失败和取消占比，折线图按时段展示对应比率。折线中的成功率和失败率以成功数加失败数为分母，取消率以全部已结束请求数为分母。点击模型可在弹窗中查看该模型的两张图。
+- **Quota Reset** 按账号显示剩余额度和下次重置时间。周时间轴对照显示额度已用比例和当前周期已经过的时间比例。选择重置券后，在弹窗核对账号和券并确认，程序才向上游提交兑换。兑换请求须来自同一面板来源并通过确认校验。该页面可在 SQLite 日志关闭时使用。网页查询配额或重置券、兑换重置券时，每次上游 HTTP 请求限时 8 秒，OAuth 刷新另行处理。
+
+Usage 和 Request logs 的统计卡片汇总全部匹配记录，依次展示总请求数及成功、失败、取消数，输入及缓存读取 Token，输出及推理 Token，按价格表估算的金额，以及成功率。总请求数包含取消和未结束的请求。成功率为成功数 ÷（成功数 + 失败数），分母为零时显示「—」。统计卡片和 Usage 模型表中的请求数和 Token 数达到千时使用 K/M/B 缩写，保留两位小数。
+
+TPS 为 `（输出 Token 数 − 1）÷（总耗时 − 首 Token 延迟）`，计算时两项时间均以秒计。至少上报两个输出 Token，且首 Token 后的耗时大于零时才计算 TPS。Usage 的每项模型平均值使用该项有测量值的请求，缺少测量值时显示「—」。
+
+日志分页、排序和导出沿用首次查询的结果快照，新写入的请求和随后发生的状态变化在重新查询时才会体现。涉及未结束请求的快照缓存在服务内存中，闲置 30 分钟、被淘汰或服务重启后会失效。翻页时若快照已失效，页面保留筛选并返回第一页，导出时会提示刷新。下载开始前，服务会先生成临时文件并释放 SQLite 读事务。
+
 ### 价格表与费用估算
 
-传入 `--price FILE`，按指定 JSON 价格表计算所选时间范围的费用：
+网页面板、`sum` 和 `req` 默认使用编译进程序的 `prices.example.json`。可用 `--price FILE` 或 `CODEXPASS_PRICE` 指定自定义价格文件，命令行参数优先。[价格表](prices.example.json)
 
 ```bash
-./codex-pass sum --codexpass-sqlite ./usage --time 1M --price ./prices.example.json --human
-./codex-pass --price ./prices.example.json req --codexpass-sqlite ./usage --time 1h --human
+./codex-pass sum --codexpass-sqlite ./usage --time 1M --human
+./codex-pass --price ./prices.local.json req --codexpass-sqlite ./usage --time 1h --human
 ```
 
-价格表格式见 [prices.example.json](prices.example.json)，示例使用用户提供的数值。必填字段为 `currency`、`unit`、`service_tier`、`context_threshold`、`models`。目前 `unit` 支持 `per_token`；`context_threshold` 必须为正整数。每个模型都需提供 `short_context`、`long_context`，两者均包含非负 JSON 数字 `input`、`cached_input`、`output`，允许单价为零。模型名与日志中的模型名精确匹配。
+自定义文件按字段覆盖内置价格表，未指定的字段和模型沿用内置值。新增模型须在 `short_context` 和 `long_context` 中分别提供非负 JSON 数字 `input`、`cached_input`、`output`，允许单价为零。模型名与日志中的模型名精确匹配。`unit` 支持 `per_token`，`context_threshold` 必须为正整数。若指定其他币种，则只使用外部文件提供的该币种完整模型报价。
 
 每条请求按输入 Token 总数（包含缓存命中 Token）选择价格：小于或等于 `context_threshold` 使用 `short_context`，超过阈值使用 `long_context`。先逐条计算，再按模型及全局合计，费用公式为：
 
 `Price = (Input - Cached input) × input + Cached input × cached_input + Output × output`
 
-缓存写入 Token 使用普通输入价格，已包含在输入 Token 中；思考 Token 已包含在输出 Token 中，两者都不额外累加费用。`service_tier` 标识所选价格表的档位，并显示在查询输出中；当前日志未记录每条请求的服务档位，因此所有选中请求统一按该文件估算。
+缓存写入 Token 使用普通输入价格，已包含在输入 Token 中；思考 Token 已包含在输出 Token 中，两者都不额外累加费用。`service_tier` 标识所选价格表的档位，并显示在查询输出中；当前日志未记录每条请求的服务档位，因此所有选中请求统一按合并后的价格表估算。
 
-指定 `--price` 后，以下三张表末尾增加 `Price` 列，底部增加 `Sum` 行，仅合计金额：
+以下三张命令行报表默认显示 `Price` 列，底部的 `Sum` 行合计金额。
 
 - `sum` 的 `Token Usage`：显示每个模型及全部模型的费用。
 - `req` 的 `Request Counts`：显示每个模型及全部模型的费用。
@@ -144,7 +175,7 @@ CODEXPASS_SQLITE=./usage ./codex-pass req --models gpt-6-astra,gpt-6-luna --num 
 
 `Sum` 从请求明细合计，已有的 `All models` 行不会被重复计入。费用以精确十进制计算，仅在显示时四舍五入：小于 `1` 的金额最多保留五位小数，大于或等于 `1` 的金额最多保留三位小数，至少保留两位小数，例如 `USD 0.18915`、`USD 261.165`。`Price` 列显示币种和金额，并左对齐。`--human` 继续格式化请求次数和 Token 数，金额保持十进制显示。
 
-价格表缺少模型，或请求缺少输入、缓存命中、输出 Token 等计费用量时，单条费用显示 `-`。缓存命中 Token 超过输入 Token 等无效数据同样不计价。模型和总计仅累加可计算的请求，存在缺失项时标注 `(partial)`，并在表格后注明未能计价的请求数量；全部无法计价时显示 `- (partial)`。没有匹配请求时合计为零。价格文件无法读取、JSON 无效或必填字段不符合格式时，命令报错。
+价格表缺少模型，或请求缺少输入、缓存命中、输出 Token 等计费用量时，单条费用显示 `-`。缓存命中 Token 超过输入 Token 等无效数据同样不计价。模型和总计仅累加可计算的请求，存在缺失项时标注 `(partial)`，并在表格后注明未能计价的请求数量；全部无法计价时显示 `- (partial)`。没有匹配请求时合计为零。网页金额也只合计可计价的请求，并标明部分估算。指定的价格文件无法读取或格式有误时，`sum` 和 `req` 会报错，网页金额卡片会提示检查配置，服务日志会记录原因。
 
 ## 调用示例
 
@@ -172,7 +203,7 @@ curl http://127.0.0.1:8317/v1/responses \
   --data '{"model":"gpt-6-luna","stream":false,"input":"Hello"}'
 ```
 
-如果省略 `stream`，代理同样执行非流式聚合。流式请求不会解析、重排或重写上游 SSE；当 `input` 为字符串时，代理将其包装成 `[ { "type": "message", "role": "user", "content": [ { "type": "input_text", "text": "…" } ] } ]`。当 `service_tier` 为 `fast`、`store` 缺失或不为布尔 `false`、顶层出现 `temperature` 或 `prompt_cache_options`、或任意对象含 `prompt_cache_breakpoint` 时，代理也会重编码请求 JSON，执行对应改写，因此这些特例不保持请求体字节一致。`prompt_cache_key` 不受影响。非流式请求会处理多行 `data:`、`\r\n`、keepalive、任意 TCP 分块和大事件。
+省略 `stream` 时，代理执行非流式聚合。启用 SQLite 或 Debug 日志时，代理会读取流式 SSE 中的用量和时延信息，发给客户端的 SSE 仍按原字节转发。代理应用前文的兼容改写时会重新编码请求 JSON，并保留 `prompt_cache_key`。非流式聚合支持多行 `data:`、`\r\n`、keepalive 和任意 TCP 分块。
 
 Chat Completions 请求示例：
 
@@ -187,6 +218,16 @@ curl http://127.0.0.1:8317/v1/chat/completions \
 ```
 
 在相同请求中设置 `"stream": true` 可获得 `text/event-stream` 格式的 Chat Completion 块。`stream_options.include_usage: true` 会在结束块后、`[DONE]` 前增加一个空 `choices` 且带 `usage` 的标准 Usage 块。Chat 输入支持 `system`、`developer`、`user`、`assistant`、`tool` 消息，文本、图片、音频内容块和函数调用；`n` 仅支持 `1`。输出会拼接 Responses 的 `output_text`，并将 `function_call` 映射为 Chat 的 `tool_calls`。
+
+### 独立搜索与图像工具
+
+| 功能 | `/v1` 路由 | 启用 `--codex` 后的路由 |
+| --- | --- | --- |
+| 联网搜索 | `POST /v1/alpha/search` | `POST /codex/alpha/search` |
+| 图像生成 | `POST /v1/images/generations` | `POST /codex/images/generations` |
+| 图像编辑 | `POST /v1/images/edits` | `POST /codex/images/edits` |
+
+工具路由遵循各自前缀的认证规则，接受 Codex 格式的 JSON 请求，并按原字节转发请求和返回的 JSON。联网搜索使用 `commands.search_query`，图像生成使用 `model` 和 `prompt`，图像编辑在 JSON 的 `images` 数组中提供参考图。启用 SQLite 后会记录上游上报的用量。[请求示例](README_ZH.md#使用方法)
 
 ## Codex 内置 OpenAI Provider
 
@@ -216,7 +257,7 @@ Codex 自动请求 `/codex/models?client_version=...` 获取完整模型目录�
 
 `/codex/responses` 保留客户端发出的全部 JSON 字段和值，包括未知字段，不执行 `store`、`stream`、`service_tier`、`temperature`、`input` 或缓存参数的兼容改写。支持 Codex 的 zstd 压缩请求，也接受 gzip：只解压检查副本以提取模型、思考强度和缓存键，转发及 401 重试始终使用原始请求字节与 `Content-Encoding`。压缩前后的请求体均受请求大小限制。上游拒绝参数时直接返回其错误。
 
-认证仍由代理所配置的 Auth File 提供，客户端的认证头和账号头会被替换；账号亲和性、令牌刷新、Debug 日志、SSE 内容和 SQLite 用量统计继续生效，SQLite 的 `endpoint` 为 `codex/responses`。上游响应使用 `Accept-Encoding: identity` 以读取终止事件中的用量。WebSocket 探测返回 Codex 支持的 HTTP 426，让客户端立即切换到 HTTP/SSE，不反复重试 WebSocket；JSON 成功响应也保留原始状态码、头和正文。
+认证仍由代理所配置的 Auth File 提供，客户端的认证头和账号头会被替换。原生推理请求的 SQLite `endpoint` 为 `codex/responses`。客户端未指定 `Accept-Encoding` 时，代理向上游发送 `Accept-Encoding: identity`，便于读取终止事件中的用量。WebSocket 探测返回 HTTP 426，提示 Codex 改用 HTTP/SSE。JSON 成功响应保留上游状态码、可转发的响应头和正文。
 
 可用本机官方 Codex 做隔离集成测试；测试使用临时客户端配置、虚拟登录凭据和本地模拟上游，不使用真实账号：
 
@@ -247,23 +288,39 @@ base_url = "http://127.0.0.1:8317/v1"
 wire_api = "responses"
 env_key = "CODEX_PASS_KEY"
 model_catalog_url = "http://127.0.0.1:8317/v1/models"
+supports_standalone_web_search = true
 ```
 
 将客户端的 `CODEX_PASS_KEY` 设为代理已配置的任意一个 Key。远程连接时，把两个 URL 中的 `127.0.0.1:8317` 换成客户端可访问的代理地址。Codex 会自动附加自己的 `client_version`，无需在配置中手写版本号。把 `api_key_model_discovery = true` 加到已有的 `[features]` 表中，不要重复声明该表：桌面端可能通过运行时设置关闭此开关，显式配置可覆盖该设置；关闭时，配置 `model_catalog_url` 会使模型选择器为空。移除生效的 `model_catalog_json` 配置，因为本地目录覆盖会阻止远程获取。配置机制见 [Codex 官方模型目录说明](https://developers.openai.com/codex/model-catalogs)。修改后重启 Codex。
 
+## 账户命令
+
+`quota`、`reset` 和 `models` 使用传入的认证文件或 `CODEXPASS_AUTH_FILE` 直接查询上游，无需启动代理、配置本地 API Key 或启用 SQLite。
+
+```bash
+./codex-pass quota /path/to/copied-auth.json
+./codex-pass reset /path/to/copied-auth.json
+./codex-pass reset 1 /path/to/copied-auth.json
+./codex-pass models --client-version 0.166.0 /path/to/copied-auth.json
+```
+
+- `quota` 按认证文件显示七天配额周期的已用比例、剩余比例和下次重置时间。
+- `reset` 列出可用重置券。所有认证文件均返回完整的券详情后才会编号，券号从 1 开始。`reset N` 显示所选券并要求输入 `y` 或 `Y` 确认，直接回车会取消。
+- `models` 按认证文件查询 Codex 和 ChatGPT 模型目录。`--client-version` 控制 Codex 目录请求的客户端版本，默认为 `0.166.0`。
+
 ## 上游认证与亲和性
 
-推理请求的上游固定为 `https://chatgpt.com/backend-api/codex/responses`，模型目录请求的上游固定为 `https://chatgpt.com/backend-api/codex/models`。代理替换客户端的 `Authorization` 和 `ChatGPT-Account-ID`，并保留客户端显式提供的 `session-id`、`thread-id`、`originator` 等非认证头。没有显式 `session-id` 时，若推理请求包含字符串 `prompt_cache_key`，代理将该值作为上游 `session-id`。
+代理使用 `https://chatgpt.com/backend-api/codex` 作为上游。推理请求映射到 `/responses`，模型目录和独立工具使用各自对应的路径。代理替换客户端的 `Authorization` 和 `ChatGPT-Account-ID`，并保留客户端显式提供的 `session-id`、`thread-id`、`originator` 等非认证头。没有显式 `session-id` 时，若推理请求包含字符串 `prompt_cache_key`，代理将该值作为上游 `session-id`。
 
-多个 Auth File 按文件去重，再按 `prompt_cache_key` 或 `session-id` 做稳定选择。两者均无时使用第一个文件。OAuth Access Token 是 JWT 时，代理在到期前 5 分钟检查是否需要刷新。刷新前会获取认证文件旁的锁并重新读盘。若上游在尚未输出前返回 401，会先复用磁盘上的有效新令牌，必要时才刷新，然后重试一次。
+多个 Auth File 按文件去重，再按 `prompt_cache_key` 优先、`session-id` 次之的顺序做稳定选择。两者均无时使用第一个文件。代理检查 JWT 是否将在 5 分钟内到期，没有 JWT 到期时间时依据 `last_refresh` 是否已超过 8 天判断。刷新前会获取认证文件旁的锁并重新读盘。若上游在尚未输出前返回 401，会先复用磁盘上的有效新令牌，必要时才刷新，然后重试一次。刷新请求一旦发出，调用方断开后仍会处理上游响应并写回收到的新令牌。
 
 代理使用官方 Codex CLI 源码中可确认的 OAuth refresh JSON grant、`ChatGPT-Account-ID`、`session-id`、`thread-id`、`originator` 和 User-Agent 协议习惯；它不生成或注入 Codex 的私有 turn metadata。
 
 ## Debug 日志
 
-`--codexpass-debug` 或 `CODEXPASS_DEBUG` 指定权限为 `0600` 的 JSON Lines 调试日志路径。每条记录都有 `timestamp`、`request_id` 和 `stage`。主要阶段包括：
+`--codexpass-debug` 或 `CODEXPASS_DEBUG` 指定 JSON Lines 调试日志路径，Unix 上文件权限设为 `0600`。每条记录都有 `timestamp`、`request_id` 和 `stage`。主要阶段包括以下几项。
 
-- `CLIENT_REQUEST`、`AUTH_SELECTION`、`UPSTREAM_REQUEST`、`UPSTREAM_RESPONSE_HEADERS`
+- `CLIENT_REQUEST`、`REQUEST_DIFF`、`AUTH_SELECTION`、`UPSTREAM_REQUEST`、`UPSTREAM_RESPONSE_HEADERS`
 - `UPSTREAM_SSE`、`UPSTREAM_COMPLETED`、`CLIENT_RESPONSE`、`REQUEST_SUMMARY`
 
 日志中包含客户端与实际上游 JSON、请求头对照、自动字段差异、账号文件编号、缓存键、实际 session id、时延和上游 Usage。缓存计量会以 `absent`、`null`、`zero`、`positive`（以及异常负数）区分 `input_tokens`、`cached_tokens`、`cache_write_tokens`，从不自行推测。
@@ -289,7 +346,7 @@ scripts/probe_cache.sh \
   --session-id fixed-translation-key
 ```
 
-它将同一请求发送三次，保存每次响应和完整 `proxy.jsonl`，并输出包含 HTTP、首字节时间、总时延、Input、Cached、Cache Write 的表格。
+脚本将同一请求发送三次，保存每次响应、首字节与总耗时记录，以及完整的 `proxy.jsonl`。汇总表显示 HTTP 状态、Input、Cached、Cache Write 和总耗时。
 
 Fast / Priority 对照：
 
@@ -306,4 +363,4 @@ scripts/probe_fast.sh \
 
 ## 范围
 
-未提供 Web 管理面板、用户系统、模型映射、参数修复、请求内容缓存、负载均衡或 WebSocket。`--codexpass-sqlite` 仅提供本地 SQLite 用量统计，不提供 Web 管理界面。非流式 SSE 未出现 `response.completed` 时，代理返回明确的 502 聚合失败，不会伪造成功结果。
+未提供用户系统、模型映射、通用参数修复、请求内容缓存、负载均衡或 WebSocket。聚合非流式请求的 SSE 时，如果流结束前缺少 `response.completed`，或收到 `response.failed`、`response.incomplete`、`error` 事件，代理返回 HTTP 502 聚合错误。超过聚合体积上限时返回 HTTP 413。

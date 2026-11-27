@@ -39,6 +39,15 @@ impl Drop for Fixture {
 }
 impl Fixture {
     async fn new(mock: Router, native: bool, logging: bool, max_body: usize) -> Self {
+        Self::with_logs(mock, native, logging, logging, max_body).await
+    }
+    async fn with_logs(
+        mock: Router,
+        native: bool,
+        sqlite: bool,
+        debug: bool,
+        max_body: usize,
+    ) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let upstream = format!("http://{}", listener.local_addr().unwrap());
         let task = tokio::spawn(async move { axum::serve(listener, mock).await.unwrap() });
@@ -52,7 +61,7 @@ impl Fixture {
             .unwrap();
         let pool =
             Pool::with_endpoint(&[file], client.clone(), &format!("{upstream}/refresh")).unwrap();
-        let store = logging.then(|| Store::open(dir.path()).unwrap());
+        let store = sqlite.then(|| Store::open(dir.path()).unwrap());
         let proxy = router(Config {
             keys: vec!["fixture-local-key".into()],
             codex: native,
@@ -62,7 +71,7 @@ impl Fixture {
             timeout: Duration::from_secs(3),
             upstream,
             store: store.clone(),
-            debug: logging.then(|| Logger::open(&dir.path().join("debug.jsonl")).unwrap()),
+            debug: debug.then(|| Logger::open(&dir.path().join("debug.jsonl")).unwrap()),
         })
         .unwrap();
         Self {
@@ -119,6 +128,14 @@ async fn responses_preserve_stream_bytes_and_record_terminal_usage() {
     assert_eq!(r.status(), StatusCode::OK);
     assert_eq!(r.headers()["cache-control"], "no-cache");
     assert_eq!(bytes(r).await, SSE);
+    // The completed snapshot contains text, but the upstream sent no token timestamp.
+    assert_eq!(
+        f.db()
+            .query_row("SELECT first_token_ms FROM request_logs", [], |r| r
+                .get::<_, Option<i64>>(0))
+            .unwrap(),
+        None
+    );
     let row=f.db().query_row("SELECT endpoint,model,outcome,input_tokens,cache_read_tokens,cache_write_tokens FROM request_logs",[],|r| Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,String>(2)?,r.get::<_,i64>(3)?,r.get::<_,i64>(4)?,r.get::<_,Option<i64>>(5)?))).unwrap();
     assert_eq!(
         row,
@@ -157,12 +174,16 @@ async fn chat_aggregates_and_streams_openai_compatible_responses() {
             assert_eq!(sent["stream"], true);
             assert_eq!(sent["store"], false);
             assert!(sent["input"].is_array());
-            ([(header::CONTENT_TYPE, "text/event-stream")], SSE)
+            let delta = "data: {\"type\":\"response.output_text.delta\",\"delta\":\"Hello\"}\n\n";
+            (
+                [(header::CONTENT_TYPE, "text/event-stream")],
+                format!("{delta}{SSE}"),
+            )
         }),
     );
-    let f = Fixture::new(mock, false, false, 4096).await;
+    let f = Fixture::with_logs(mock, false, true, false, 4096).await;
     for stream in [false, true] {
-        let body = json!({"model":"x","messages":[{"role":"user","content":"Hi"}],"stream":stream,"stream_options":{"include_usage":true}});
+        let body = json!({"model":"x","messages":[{"role":"user","content":"Hi"}],"reasoning_effort":"high","stream":stream,"stream_options":{"include_usage":true}});
         let r = f
             .request(post_to("/v1/chat/completions", body.to_string()))
             .await;
@@ -177,6 +198,95 @@ async fn chat_aggregates_and_streams_openai_compatible_responses() {
             let output: Value = serde_json::from_slice(&body).unwrap();
             assert_eq!(output["choices"][0]["message"]["content"], "Hello");
         }
+        let (effort, ttft): (String, i64) = f.db().query_row(
+            "SELECT reasoning_effort,first_token_ms FROM request_logs ORDER BY rowid DESC LIMIT 1",
+            [], |row| Ok((row.get(0)?, row.get(1)?)),
+        ).unwrap();
+        assert_eq!(effort, "high");
+        assert!(ttft >= 0);
+    }
+}
+
+#[tokio::test]
+async fn first_token_latency_tracks_the_first_complete_content_delta_even_after_cancel() {
+    use futures_util::StreamExt;
+    use tokio::sync::Notify;
+
+    // The first network chunk includes a control event, an empty delta, and part of a token event.
+    const PREFIX: &[u8] = concat!(
+        "data: {\"type\":\"response.created\"}\n\n",
+        "data: {\"type\":\"response.output_text.delta\",\"delta\":\"\"}\n\n",
+        "data: {\"type\":\"response.output_text.delta\",\"delta\":\"Hel",
+    )
+    .as_bytes();
+    const TOKEN_TAIL: &[u8] = b"lo\"}\n\n";
+    let advance = Arc::new(Notify::new());
+    let mock = Router::new().route(
+        "/responses",
+        post({
+            let advance = advance.clone();
+            move || {
+                let advance = advance.clone();
+                async move {
+                    Body::from_stream(async_stream::stream! {
+                        yield Ok::<_, std::io::Error>(Bytes::from_static(PREFIX));
+                        advance.notified().await;
+                        yield Ok(Bytes::from_static(TOKEN_TAIL));
+                        advance.notified().await;
+                        yield Ok(Bytes::from_static(SSE.as_bytes()));
+                    })
+                }
+            }
+        }),
+    );
+    let f = Fixture::with_logs(mock, true, true, false, 1024).await;
+    let live_ttft = || -> Option<i64> {
+        f.db()
+            .query_row(
+                "SELECT first_token_ms FROM request_logs WHERE outcome='in_progress'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap()
+    };
+    let store = f.store.as_ref().unwrap();
+    for cancel in [false, true] {
+        let mut body = f
+            .request(post_to("/codex/responses", PAYLOAD))
+            .await
+            .into_body()
+            .into_data_stream();
+        assert_eq!(body.next().await.unwrap().unwrap(), PREFIX);
+        store.flush().await.unwrap();
+        assert_eq!(live_ttft(), None);
+        tokio::time::sleep(Duration::from_millis(30)).await;
+        advance.notify_one();
+        assert_eq!(body.next().await.unwrap().unwrap(), TOKEN_TAIL);
+        store.flush().await.unwrap();
+        let observed = live_ttft().expect("first token should be visible before the request ends");
+        tokio::time::sleep(Duration::from_millis(30)).await;
+        if !cancel {
+            advance.notify_one();
+            while let Some(chunk) = body.next().await {
+                chunk.unwrap();
+            }
+        }
+        drop(body);
+        store.flush().await.unwrap();
+        let (ttft, duration, outcome): (i64, i64, String) = f.db().query_row(
+            "SELECT first_token_ms, finished_at_ms - started_at_ms, outcome FROM request_logs ORDER BY rowid DESC LIMIT 1",
+            [], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        ).unwrap();
+        assert_eq!(ttft, observed);
+        assert!(
+            ttft >= 25,
+            "first token recorded during the preamble: {ttft}ms"
+        );
+        assert!(
+            duration - ttft >= 25,
+            "first token recorded at finish: {ttft}/{duration}ms"
+        );
+        assert_eq!(outcome, if cancel { "canceled" } else { "success" });
     }
 }
 

@@ -5,7 +5,7 @@ use codex_pass::{
     cli::{self, Command, ProxyOptions},
     debug::Logger,
     proxy::{self, Config},
-    report::{self, Store},
+    report::{self, Store, web},
     supervisor,
 };
 use listen::bind_listener;
@@ -72,8 +72,8 @@ async fn setup(o: &ProxyOptions) -> Result<supervisor::Server, (i32, String)> {
     let router = proxy::router(Config {
         keys: o.api_keys.clone(),
         codex: o.codex,
-        pool,
-        client,
+        pool: pool.clone(),
+        client: client.clone(),
         max_body: o.max_body_bytes,
         timeout: o.upstream_timeout,
         debug,
@@ -87,12 +87,36 @@ async fn setup(o: &ProxyOptions) -> Result<supervisor::Server, (i32, String)> {
     let addr = listener
         .local_addr()
         .map_err(|e| (1, format!("server error: {e}")))?;
+    let web = if let Some(address) = &o.web_listen {
+        let listener = bind_listener(address)
+            .await
+            .map_err(|e| (1, format!("web listen error at {address}: {e}")))?;
+        let addr = listener
+            .local_addr()
+            .map_err(|e| (1, format!("web listen error at {address}: {e}")))?;
+        let loopback = addr.ip().to_canonical().is_loopback();
+        let router = web::router_with_overview(
+            o.log_directory.clone(),
+            loopback.then_some(address.as_str()),
+            web::OverviewSettings::new(o.price_file.as_deref(), pool, client),
+        );
+        Some((listener, router, addr))
+    } else {
+        None
+    };
     if !addr.ip().is_loopback() {
         eprintln!(
             "warning: listen address is not loopback; put TLS, access control, and protected debug logs in front of this proxy"
         );
     }
     eprintln!("codex-pass listening on http://{addr} with {count} auth file(s)");
+    let web = web.map(|(listener, router, addr)| {
+        if !addr.ip().to_canonical().is_loopback() {
+            eprintln!("warning: the web listener exposes logs and quota reset credit redemption without authentication. Restrict access to this address.");
+        }
+        eprintln!("request logs available at http://{addr}");
+        (listener, router)
+    });
     if o.codex {
         eprintln!(
             "Codex entry enabled at /codex (no local API key check). /v1 requires a configured Bearer key."
@@ -115,6 +139,7 @@ async fn setup(o: &ProxyOptions) -> Result<supervisor::Server, (i32, String)> {
     Ok(supervisor::Server {
         listener,
         router,
+        web,
         usage: store,
     })
 }

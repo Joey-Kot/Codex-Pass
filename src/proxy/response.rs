@@ -1,6 +1,6 @@
 use super::*;
 use crate::protocol::{ChatStream, Collector, Event, SseError, SseParser};
-use std::io;
+use std::{io, time::Instant};
 
 pub(super) fn json(status: StatusCode, data: Bytes) -> Response {
     let mut r = Response::new(Body::from(data));
@@ -123,6 +123,7 @@ fn transparent(mut up: Upstream, mut audit: Audit, store: bool) -> Response {
                 }
                 None => None,
             };
+            let received_at = Instant::now();
             let events = match &chunk {
                 Some(bytes) => parser.push(bytes),
                 None => parser.finish(),
@@ -130,7 +131,7 @@ fn transparent(mut up: Upstream, mut audit: Audit, store: bool) -> Response {
             // Parsing is observational. Invalid events must never interrupt
             // the original bytes or hide later terminal events from the log.
             for event in events.into_iter().flatten() {
-                audit.event(&event);
+                audit.event(&event, received_at);
                 if let Some((kind, response)) = event.terminal() {
                     // A client may finish as soon as it reads this event.
                     // Do not require a further body poll or upstream EOF.
@@ -169,7 +170,9 @@ fn chat_stream(mut up: Upstream, mut audit: Audit, model: &str, usage: bool) -> 
             "error": {"message": message, "type": "upstream_sse_error"}
         })));
         loop {
-            let (events, eof) = match up.body.next().await {
+            let chunk = up.body.next().await;
+            let received_at = Instant::now();
+            let (events, eof) = match chunk {
                 Some(Ok(chunk)) => (parser.push(&chunk), false),
                 Some(Err(err)) => {
                     audit.failure("chat_stream_conversion");
@@ -181,7 +184,7 @@ fn chat_stream(mut up: Upstream, mut audit: Audit, model: &str, usage: bool) -> 
             };
             for event in events {
                 let update = event.and_then(|event| {
-                    audit.event(&event);
+                    audit.event(&event, received_at);
                     converter.consume(&event)
                 });
                 match update {
@@ -242,7 +245,9 @@ async fn collect(mut up: Upstream, audit: &mut Audit) -> Result<Vec<u8>, SseErro
     let mut collector = Collector::default();
     let mut remaining = MAX_AGGREGATE;
     loop {
-        let (events, overflow, eof) = match up.body.next().await {
+        let chunk = up.body.next().await;
+        let received_at = Instant::now();
+        let (events, overflow, eof) = match chunk {
             Some(Ok(chunk)) => {
                 let len = remaining.min(chunk.len());
                 remaining -= len;
@@ -253,7 +258,7 @@ async fn collect(mut up: Upstream, audit: &mut Audit) -> Result<Vec<u8>, SseErro
         };
         for event in events {
             let event: Event = event?;
-            audit.event(&event);
+            audit.event(&event, received_at);
             if let Some(response) = collector.consume(&event)? {
                 return Ok(response);
             }

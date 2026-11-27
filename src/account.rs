@@ -11,7 +11,8 @@ use anyhow::{Context, Result, bail};
 use chrono::{DateTime, Local, Utc};
 use reqwest::{Client, redirect::Policy};
 
-use self::api::{AccountApi, Credit, Limit};
+use self::api::Limit;
+pub(crate) use self::api::{AccountApi, Credit, Credits, Window};
 use crate::{auth::Pool, report::ascii_table};
 
 pub const MODELS_CLIENT_VERSION: &str = "0.166.0";
@@ -41,11 +42,7 @@ pub async fn run(
             return 2;
         }
     };
-    let api = AccountApi {
-        pool,
-        http: client,
-        base: api::BACKEND.parse().expect("valid backend URL"),
-    };
+    let api = AccountApi::new(pool, client);
     let version = if client_version.is_empty() {
         MODELS_CLIENT_VERSION
     } else {
@@ -171,22 +168,16 @@ fn weekly_rows(rows: &mut Vec<Vec<String>>, name: &str, limit: Option<Limit>) {
 
 async fn quota(api: &AccountApi, index: usize, out: &mut impl Write) -> Result<()> {
     let usage = api.usage(index).await?;
-    let mut rows = Vec::new();
-    weekly_rows(&mut rows, "Codex", usage.rate_limit);
-    weekly_rows(&mut rows, "Code review", usage.code_review_rate_limit);
-    for extra in usage.additional_rate_limits.into_iter().flatten() {
-        let name = extra
-            .limit_name
-            .filter(|s| !s.is_empty())
-            .or(extra.metered_feature)
-            .unwrap_or_default();
-        weekly_rows(&mut rows, &name, extra.rate_limit);
-    }
     let plan = usage
         .plan_type
+        .as_deref()
         .filter(|s| !s.is_empty())
         .map(|v| format!(" ({v})"))
         .unwrap_or_default();
+    let mut rows = Vec::new();
+    for (name, limit) in usage.limits() {
+        weekly_rows(&mut rows, &name, limit);
+    }
     writeln!(out, "Weekly quota{plan}")?;
     if rows.is_empty() {
         writeln!(out, "The account returned no weekly quota windows.")?;

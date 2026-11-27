@@ -172,11 +172,14 @@ curl --fail --silent --show-error http://127.0.0.1:8317/healthz
 | `CODEXPASS_KEY` | 代理 | 本地 Bearer Key，可填写一个或用逗号分隔的多个。 |
 | `CODEXPASS_AUTH_FILE` | 代理、`quota`、`reset`、`models` | 默认认证文件路径。多个路径在 Linux 和 macOS 下用 `:` 分隔，在 Windows 下用 `;` 分隔。 |
 | `CODEXPASS_SQLITE` | 代理、`sum`、`req` | `codex-pass.sqlite` 所在目录。代理写入数据库，报表子命令查询数据库。 |
+| `CODEXPASS_PRICE` | 代理、`sum`、`req` | 可选的 JSON 文件路径，用于覆盖内置价格。 |
 | `CODEXPASS_DEBUG` | 代理 | JSON Lines 调试日志文件路径。 |
 | `CODEXPASS_SCHEDULED_RESTART` | 代理 | 定时重启周期，单位为分钟；默认 `60`，`0` 表示关闭。 |
 | `CODEXPASS_UPSTREAM_TIMEOUT` | 代理 | 上游发送空闲、响应头和读取空闲超时，单位为秒；默认 `300`，`0` 表示关闭。 |
 | `CODEXPASS_MAX_REQUEST_BODY` | 代理 | 单个请求正文大小上限，单位为 MiB，默认 `128`。 |
-| `CODEX_PROXY_LISTEN` | 代理 | 未指定 `--listen` 时使用的监听地址，默认是 `127.0.0.1:8317`。 |
+| `CODEXPASS_PROXY_LISTEN` | 代理 | 未指定 `--listen` 时使用的监听地址，默认是 `127.0.0.1:8317`。 |
+| `CODEXPASS_WEB_ENABLE` | 代理 | 设为 `true` 开启网页请求日志查询，默认关闭。 |
+| `CODEXPASS_WEB_LISTEN` | 代理 | 启用网页查询后的监听地址和端口，默认是 `127.0.0.1:8888`。 |
 
 命令行路径优先。显式传入认证文件时，本次使用这些文件替代环境变量中的整组路径。同一文件按首次出现的位置处理一次。代理模式下，可用 `--codexpass-sqlite=` 或 `--codexpass-debug=` 关闭本次启动对应的日志。
 
@@ -189,6 +192,32 @@ export CODEXPASS_SQLITE=./usage
 export CODEXPASS_DEBUG=./proxy.jsonl
 ./codex-pass --codex
 ```
+
+### 网页日志查询
+
+启动代理前设置以下环境变量即可开启网页面板。面板以只读方式打开 SQLite 请求日志。
+
+```bash
+export CODEXPASS_WEB_ENABLE=true
+export CODEXPASS_WEB_LISTEN="127.0.0.1:8888"
+export CODEXPASS_SQLITE=./usage
+```
+
+在浏览器打开 [Codex-Pass 面板](http://127.0.0.1:8888/)。请求日志、Usage、Models、Endpoints 和 Performance 页默认显示最近 24 小时的数据，选择「全部时间」可查看完整历史记录。在同一浏览器标签页内切换面板页面，返回时会恢复该页上次应用的筛选条件，点击「重置」可恢复当前页面的默认设置。在 Usage、Models 或 Endpoints 页点击模型或接口名，可查看同一时间范围内的请求日志。选择 **Custom range**，可以点选或直接输入精确到秒的起止时间，也可以只填一端。时间使用代理所在机器的本地时区，截止时间包含所选秒内的全部请求。只填日期时，起点取当天零点，终点包含当天最后一秒。请求日志和 Usage 都支持多选模型，点击「应用筛选」即可查看所选模型的合计数据。选择「全部模型」可清除模型限制。两个页面的统计栏均汇总全部匹配记录，依次展示请求总数和各状态数量、输入与缓存 Token、输出与推理 Token、按价格表估算的金额以及成功率。CSV 导出和 **Copy as Markdown** 均按当前排序导出全部匹配记录，后者将 Markdown 表格复制到剪贴板。面板的成功率为成功数 ÷（成功数 + 失败数），总请求数仍包含取消和未结束的请求。成功数和失败数均为零时，成功率显示为「—」。表格可切换排序、调整每页条数和翻页。
+
+Overview 展示过去 24 小时的请求数、各模型的请求成功率，以及过去 24 小时和全部历史记录的累计消耗等价金额。网页面板和命令行报表默认按内置价格估算金额。显式指定的价格文件无法读取或格式有误时，金额卡片会提示检查文件，服务日志会记录原因。遇到模型缺价、Token 用量缺失或无效时，仅合计可计价的请求，并标注为部分估算。额度区按账号列出上游返回的各个 Codex 配额周期，显示剩余百分比和下次重置时间。
+
+Usage 页可组合筛选时间、模型、接口和请求结果，查看所选请求的 Token 用量合计及模型明细。点击模型名可查看同一组条件下的请求日志。顶栏可选择英语、简体中文、法语、德语、意大利语或日语，也可切换明暗主题。首次打开时默认使用英语和亮色，浏览器会记住这两项选择。面板读取 `--codexpass-sqlite` 或 `CODEXPASS_SQLITE` 指定的数据库。未启用 SQLite 日志时，页面会显示配置提示。
+
+请求日志在 Duration 后显示输出速度（TPS）和首 Token 延迟（TTFT）。首 Token 延迟以毫秒计，从代理开始处理请求算到收到首个非空输出增量，包括推理内容和工具参数。TPS 为 `（输出 Token 数 − 1）÷（总耗时 − 首 Token 延迟）`，时间按秒计算。至少有两个输出 Token 且首 Token 后的耗时大于零时才计算 TPS。Usage 按当前筛选条件对每个模型的两项指标分别取算术平均。数据库升级后，旧记录的 `first_token_ms` 保持 `NULL`。页面用 **—** 表示缺少测量值。
+
+模型明细下方的饼图展示筛选范围内各模型的请求量占比。三张折线图分别展示请求量、Token 消耗和缓存命中率，按代理本地时区的请求开始时间汇总。Token 图支持单独显示或组合显示总量、输入、缓存读取和输出。总量为已上报的输入与输出之和，输入已包含缓存读取量。缓存命中率仅统计同时上报有效输入和缓存读取量的请求，用缓存读取总量除以输入总量。悬停、点按或使用方向键可查看具体数值。
+
+Performance 页按模型展示 TPS 和首 Token 延迟（毫秒）的 P50、P75、P90、P95、P99。两项指标分别使用有测量值的请求，按线性插值计算分位数。饼图展示成功、失败和取消在已结束请求中的占比。折线图展示各时段的比率：成功率和失败率的分母是成功数加失败数，取消率的分母是全部已结束请求数。点击模型名可在弹窗中查看该模型在同一时间范围内的两张图。
+
+Quota Reset（额度重置）按账号显示剩余额度和下次重置时间。周时间轴对照显示本周额度的已用比例和七天周期内已经过的时间比例。选择重置券后，可在弹窗中核对账号和券的信息，确认后才向上游账号提交兑换。此页无需开启 SQLite 日志。
+
+面板通过 HTTP 提供，无需登录，默认只监听本机回环地址。通过带认证的反向代理远程访问时，将转发的 `Host` 设为回环监听地址。
 
 ### 使用 systemd
 
@@ -221,7 +250,7 @@ WantedBy=multi-user.target
 将下面的内容保存为 `/etc/codex-pass/codex-pass.env`，文件权限设为 `0600`。把 `sk-xxx` 换成你的本地 API Key。代理刷新令牌后会写回 `CODEXPASS_AUTH_FILE` 指向的文件。
 
 ```ini
-CODEX_PROXY_LISTEN="0.0.0.0:8317"
+CODEXPASS_PROXY_LISTEN="0.0.0.0:8317"
 CODEXPASS_SQLITE="/root/codex-log"
 CODEXPASS_AUTH_FILE="/root/.codex/auth.json"
 CODEXPASS_KEY="sk-xxx"
@@ -247,10 +276,20 @@ journalctl -u codex-pass -f
 ```bash
 ./codex-pass sum --codexpass-sqlite ./usage --time 1w --human
 ./codex-pass req --codexpass-sqlite ./usage --time 1d --models gpt-6-astra,gpt-6-luna --num 20
-CODEXPASS_SQLITE=./usage ./codex-pass req --asc --num 10 --price ./prices.example.json
+CODEXPASS_SQLITE=./usage ./codex-pass req --asc --num 10
 ```
 
 `req` 先按时间和模型筛选，再排序和限制条数。请求次数、明细和估算费用使用同一批记录。SQLite 保存请求元数据和用量，单独的调试日志还会保存请求与响应正文，并对凭据脱敏。
+
+#### 自定义价格
+
+程序已内置 [prices.example.json](prices.example.json) 中的价格。要单独修改 `gpt-6-astra` 短上下文的输出单价，将以下内容保存为 `prices.local.json`，运行时传入 `--price prices.local.json`，或设置 `CODEXPASS_PRICE=prices.local.json`。命令行参数优先。
+
+```json
+{"models": {"gpt-6-astra": {"short_context": {"output": 0.00006}}}}
+```
+
+省略的字段沿用内置值。新增模型需在 `short_context` 和 `long_context` 中分别提供 `input`、`cached_input`、`output` 三项单价。若指定其他币种，请为需要计价的每个模型填写该币种的完整报价。命令行报表遇到无法读取或无效的价格文件会报错。
 
 #### 账户查询与重置
 
@@ -270,7 +309,7 @@ CODEXPASS_SQLITE=./usage ./codex-pass req --asc --num 10 --price ./prices.exampl
 ### 完整命令和参数
 
 ```text
-codex-pass [--key KEY[,KEY...]] [--listen ADDRESS] [--codex] [--codexpass-sqlite DIR] [--codexpass-debug FILE] [--scheduled-restart MINUTES] [--upstream-timeout SECONDS] [--max-request-body MIB] [AUTH_FILE ...]
+codex-pass [--key KEY[,KEY...]] [--listen ADDRESS] [--codex] [--codexpass-sqlite DIR] [--codexpass-debug FILE] [--price FILE] [--scheduled-restart MINUTES] [--upstream-timeout SECONDS] [--max-request-body MIB] [AUTH_FILE ...]
 codex-pass [REPORT_OPTIONS] sum [REPORT_OPTIONS]
 codex-pass [REPORT_OPTIONS] req [REPORT_OPTIONS] [--asc | --desc] [--num N] [--models MODEL[,MODEL...]]
 codex-pass quota [AUTH_FILE ...]
@@ -282,7 +321,7 @@ codex-pass [COMMAND] --help
 | 参数 | 适用范围 | 用法 |
 | --- | --- | --- |
 | `--key KEY[,KEY...]` | 代理 | 设置一个或多个本地 Bearer Key，覆盖 `CODEXPASS_KEY`。启用 `--codex` 时也需至少配置一个 Key。 |
-| `--listen ADDRESS` | 代理 | 设置监听地址，例如 `127.0.0.1:8317`。优先于 `CODEX_PROXY_LISTEN`。 |
+| `--listen ADDRESS` | 代理 | 设置监听地址，例如 `127.0.0.1:8317`。优先于 `CODEXPASS_PROXY_LISTEN`。 |
 | `--codex` | 代理 | 启用 `/codex` 路由，默认关闭。 |
 | `--codexpass-sqlite DIR` | 代理、`sum`、`req` | 写入或查询 `DIR/codex-pass.sqlite`。报表命令需通过此参数或 `CODEXPASS_SQLITE` 指定目录。 |
 | `--codexpass-debug FILE` | 代理 | 将 JSON Lines 调试日志写入 `FILE`，优先于 `CODEXPASS_DEBUG`。 |
@@ -291,7 +330,7 @@ codex-pass [COMMAND] --help
 | `--max-request-body MIB` | 代理 | 单个请求正文大小上限，优先于 `CODEXPASS_MAX_REQUEST_BODY`；默认 `128` MiB。 |
 | `--time RANGE` | `sum`、`req` | 按请求开始时间筛选。默认查询全部时间。 |
 | `--human` | `sum`、`req` | 用 K/M/B 等紧凑单位显示请求次数和 Token 数。 |
-| `--price FILE` | `sum`、`req` | 使用 JSON 价格表估算费用。 [示例价格表](prices.example.json) |
+| `--price FILE` | 代理、`sum`、`req` | 从指定 JSON 文件读取自定义价格，优先于 `CODEXPASS_PRICE`。 [自定义价格](#自定义价格) |
 | `--asc` | `req` | 按请求开始时间从旧到新排列。 |
 | `--desc` | `req` | 按请求开始时间从新到旧排列，这是默认顺序。 |
 | `--num N` | `req` | 筛选和排序后最多显示 `N` 条，要求正整数。默认显示全部匹配记录。 |

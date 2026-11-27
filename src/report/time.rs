@@ -51,7 +51,7 @@ pub(super) fn bounds(value: &str, now: DateTime<Local>) -> Result<Bounds> {
     Ok(Some((start.timestamp_millis(), now.timestamp_millis() + 1)))
 }
 
-fn boundary(value: &str, end: bool) -> Result<DateTime<Local>> {
+pub(super) fn boundary(value: &str, end: bool) -> Result<DateTime<Local>> {
     let expected = match value.len() {
         10 => b"0000-00-00".as_slice(),
         16 => b"0000-00-00-00-00".as_slice(),
@@ -82,7 +82,7 @@ fn boundary(value: &str, end: bool) -> Result<DateTime<Local>> {
     }
 }
 
-fn local_time(time: NaiveDateTime) -> Result<DateTime<Local>> {
+pub(super) fn local_time(time: NaiveDateTime) -> Result<DateTime<Local>> {
     // Match the previous local-clock rule at DST transitions. Probe the
     // offset at the stated clock time as UTC, then look up the actual offset
     // at that candidate instant. This resolves skipped and repeated minutes.

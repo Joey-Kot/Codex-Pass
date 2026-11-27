@@ -17,8 +17,10 @@ pub struct ProxyOptions {
     pub api_keys: Vec<String>,
     pub auth_files: Vec<PathBuf>,
     pub listen: String,
+    pub web_listen: Option<String>,
     pub debug_path: Option<PathBuf>,
     pub log_directory: Option<PathBuf>,
+    pub price_file: Option<PathBuf>,
     pub codex: bool,
     pub restart_interval: Duration,
     pub upstream_timeout: Duration,
@@ -238,6 +240,11 @@ fn path_option(flags: &Options, name: &str, env_name: &str, env: Env<'_>) -> Opt
         .map(PathBuf::from)
 }
 
+fn price_file(flags: &Options, env: Env<'_>) -> Option<PathBuf> {
+    path_option(flags, "price", "CODEXPASS_PRICE", env)
+        .filter(|path| !path.to_string_lossy().trim().is_empty())
+}
+
 fn auth_paths(paths: &[OsString], env: Env<'_>) -> Vec<PathBuf> {
     if !paths.is_empty() {
         return paths.iter().map(PathBuf::from).collect();
@@ -346,15 +353,24 @@ fn proxy(flags: &Options, paths: &[OsString], env: Env<'_>) -> Result<ProxyOptio
         .filter(|v| !v.trim().is_empty())
         .map(str::to_owned)
         .or_else(|| {
-            env("CODEX_PROXY_LISTEN")
+            env("CODEXPASS_PROXY_LISTEN")
                 .map(|s| s.to_string_lossy().into_owned())
                 .filter(|v| !v.trim().is_empty())
         })
         .unwrap_or_else(|| "127.0.0.1:8317".to_owned());
+    let web_listen = env("CODEXPASS_WEB_ENABLE")
+        .is_some_and(|v| v == "true")
+        .then(|| {
+            env("CODEXPASS_WEB_LISTEN")
+                .map(|s| s.to_string_lossy().trim().to_owned())
+                .filter(|v| !v.is_empty())
+                .unwrap_or_else(|| "127.0.0.1:8888".to_owned())
+        });
     Ok(ProxyOptions {
         api_keys,
         auth_files,
         listen,
+        web_listen,
         codex: selected(flags, "codex"),
         max_body_bytes: (mib as usize) << 20,
         restart_interval: Duration::from_secs(minutes * 60),
@@ -362,6 +378,7 @@ fn proxy(flags: &Options, paths: &[OsString], env: Env<'_>) -> Result<ProxyOptio
         log_directory: path_option(flags, "codexpass-sqlite", "CODEXPASS_SQLITE", env)
             .filter(|p| !p.to_string_lossy().trim().is_empty()),
         debug_path: path_option(flags, "codexpass-debug", "CODEXPASS_DEBUG", env),
+        price_file: price_file(flags, env),
     })
 }
 
@@ -393,10 +410,7 @@ fn report(command: &str, flags: &Options, env: Env<'_>) -> Result<ReportOptions,
         num,
         time_range: string_flag(flags, "time").unwrap_or_default().to_owned(),
         human: selected(flags, "human"),
-        price_file: flags
-            .get("price")
-            .filter(|s| !s.to_string_lossy().trim().is_empty())
-            .map(PathBuf::from),
+        price_file: price_file(flags, env),
         models: string_flag(flags, "models")
             .map(|s| s.split(',').map(|m| m.trim().to_owned()).collect())
             .unwrap_or_default(),
@@ -468,7 +482,7 @@ Common options (before or after sum or req):
   --codexpass-sqlite DIR     SQLite usage log directory (defaults to CODEXPASS_SQLITE)
   --time RANGE               START,END or 2m/1h/2d/1w/3M/1y (m for minutes, M for months)
   --human                    Format counts with compact K/M/B units
-  --price FILE               JSON price table for cost estimates
+  --price FILE               Override built-in model prices with JSON (overrides CODEXPASS_PRICE)
 ";
     const REQUEST_HELP: &str = "
 Request options (after req):
@@ -500,12 +514,16 @@ Commands:
 {paths}{COMMON_HELP}
 Proxy options:
   --key KEY[,KEY...]         Local Bearer keys (defaults to CODEXPASS_KEY)
-  --listen ADDRESS           Listen address (overrides CODEX_PROXY_LISTEN)
+  --listen ADDRESS           Listen address (overrides CODEXPASS_PROXY_LISTEN)
   --codex                    Enable /codex for Codex with ChatGPT login, without local key checks
   --codexpass-debug FILE     JSON Lines debug log (defaults to CODEXPASS_DEBUG)
   --scheduled-restart MINUTES  Restart after interval and one minute without requests (default 60, 0 disables, CODEXPASS_SCHEDULED_RESTART)
   --upstream-timeout SECONDS Upstream write-idle, response-header and read-idle timeout (default 300, 0 disables, CODEXPASS_UPSTREAM_TIMEOUT)
   --max-request-body MIB     Maximum request size, including after decompression (default 128, CODEXPASS_MAX_REQUEST_BODY)
+
+Set CODEXPASS_WEB_ENABLE=true to serve SQLite request logs in a browser.
+CODEXPASS_WEB_LISTEN sets the web listen address (default 127.0.0.1:8888).
+The dashboard and CLI reports estimate costs using built-in model prices by default.
 "),
     }
 }
@@ -550,6 +568,59 @@ mod tests {
         assert_eq!(p.restart_interval, Duration::ZERO);
         assert_eq!(p.max_body_bytes, 8 << 20);
         assert!(p.debug_path.is_none() && p.log_directory.is_none());
+    }
+
+    #[test]
+    fn price_table_path_is_shared_by_proxy_and_reports() {
+        let env = [
+            ("CODEXPASS_WEB_ENABLE", "true"),
+            ("CODEXPASS_PRICE", "env.json"),
+            ("CODEXPASS_KEY", "key"),
+            ("CODEXPASS_AUTH_FILE", "auth.json"),
+            ("CODEXPASS_SQLITE", "logs"),
+        ];
+        for args in [&[][..], &["req"][..], &["sum"][..]] {
+            for (flag, expected) in [
+                (None, Some("env.json")),
+                (Some("--price=cli.json"), Some("cli.json")),
+                (Some("--price="), None),
+            ] {
+                let mut args = args.to_vec();
+                args.extend(flag);
+                let path = match parse_test(&args, &env).unwrap() {
+                    Command::Proxy(options) => options.price_file,
+                    Command::Report(options) => options.price_file,
+                    Command::Account(_) => panic!(),
+                };
+                assert_eq!(path, expected.map(PathBuf::from));
+            }
+        }
+    }
+
+    #[test]
+    fn web_listener_requires_opt_in() {
+        let args = ["--key=local", "auth.json"];
+        for (vars, expected) in [
+            (&[][..], None),
+            (&[("CODEXPASS_WEB_LISTEN", "localhost:9999")][..], None),
+            (&[("CODEXPASS_WEB_ENABLE", "false")][..], None),
+            (
+                &[("CODEXPASS_WEB_ENABLE", "true")][..],
+                Some("127.0.0.1:8888"),
+            ),
+            (
+                &[
+                    ("CODEXPASS_WEB_ENABLE", "true"),
+                    ("CODEXPASS_WEB_LISTEN", " [::1]:9999 "),
+                ][..],
+                Some("[::1]:9999"),
+            ),
+        ] {
+            let Command::Proxy(options) = parse_test(&args, vars).unwrap() else {
+                panic!()
+            };
+            assert_eq!(options.web_listen.as_deref(), expected);
+        }
     }
 
     #[cfg(unix)]

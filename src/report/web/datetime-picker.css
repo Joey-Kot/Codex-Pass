@@ -1,0 +1,118 @@
+.custom-dates {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: repeat(2, minmax(0, 20rem));
+  gap: 8px 16px;
+  padding-top: 6px;
+  border-top: 1px solid var(--line);
+}
+.filters:has(#time option[value="custom"]:not(:checked)) .custom-dates { display: none; }
+.datetime-field { position: relative; display: grid; gap: 5px; min-width: 0; }
+@media (min-width: 741px), (max-width: 540px) {
+  .datetime-field { grid-template-columns: auto minmax(0, 1fr); align-items: center; }
+}
+.datetime-control { position: relative; }
+.datetime-control input {
+  width: 100%;
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+.datetime-control:has(.datetime-trigger:not([hidden])) input { padding-right: 43px; }
+.datetime-control input::placeholder { color: var(--subtle-ink); font-size: .9rem; }
+.datetime-trigger {
+  position: absolute;
+  inset: 4px 4px 4px auto;
+  display: grid;
+  width: 35px;
+  place-items: center;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--muted);
+}
+.datetime-trigger:is(:hover, [aria-expanded="true"]) { background: var(--menu-selected); color: var(--accent); }
+.datetime-popover {
+  position: absolute;
+  z-index: 8;
+  top: calc(100% + 6px);
+  left: 0;
+  width: min(21rem, calc(100vw - 32px));
+  max-height: min(32rem, var(--picker-space, 70dvh));
+  padding: 14px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--menu-border);
+  border-radius: 15px;
+  background: var(--surface);
+  box-shadow: var(--menu-shadow);
+  font-variant-numeric: tabular-nums;
+}
+.datetime-field:where(:last-child) .datetime-popover { right: 0; left: auto; }
+.datetime-popover[data-above] { top: auto; bottom: calc(100% + 6px); }
+.picker-monthbar { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+.picker-prev, .picker-next, .picker-day, .picker-actions button {
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+}
+.picker-prev, .picker-next {
+  display: grid;
+  flex: none;
+  width: 32px;
+  height: 32px;
+  place-items: center;
+  color: var(--muted);
+}
+.datetime-popover :is(select, .select-trigger, .picker-year) {
+  height: 32px;
+  padding-inline: 8px;
+  border: 1px solid var(--menu-border);
+  border-radius: 7px;
+  background: var(--control-background);
+  color: var(--ink);
+  font-size: .94rem;
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+.datetime-popover .select-trigger { padding-right: 24px; }
+.picker-month, .picker-month + .select-trigger { flex: 1; }
+.picker-year { width: 5.35em; min-width: 0; }
+.picker-weekdays, .picker-days { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); }
+.picker-weekdays { margin: 10px 0 3px; color: var(--muted); font-size: .75rem; font-weight: 550; text-align: center; }
+.picker-day { min-width: 0; height: 32px; padding: 0; font-size: .92rem; }
+.picker-day[data-outside] { color: var(--subtle-ink); }
+.picker-day[aria-current="date"] { box-shadow: inset 0 0 0 1px var(--control-hover-border); }
+.picker-day:hover, .picker-prev:hover, .picker-next:hover, .picker-actions button:hover { background: var(--menu-hover); }
+.picker-day[aria-pressed="true"] { background: var(--menu-selected); color: var(--accent-strong); font-weight: 650; }
+.picker-actions .picker-apply { background: #3847cc; color: #fff; }
+.datetime-popover button:focus-visible { outline-offset: -2px; }
+.datetime-popover .picker-apply:focus-visible { outline-color: white; }
+.picker-day:disabled, .picker-prev:disabled, .picker-next:disabled { opacity: .45; cursor: default; }
+.picker-time {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 9px;
+  margin: 10px 0 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+.picker-time label { display: grid; gap: 3px; min-width: 0; color: var(--muted); font-size: .78rem; font-weight: 550; }
+.picker-time :is(select, .select-trigger) { width: 100%; }
+.picker-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.picker-actions button { min-height: 32px; padding: 5px 11px; font-size: .86rem; font-weight: 550; }
+.picker-actions .picker-clear { margin-right: auto; color: var(--muted); }
+.picker-actions .picker-apply:hover { background: #2b38af; }
+@media (max-width: 540px) {
+  .custom-dates { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+  .picker-day { height: 36px; }
+}
+@media (max-width: 540px), (max-height: 500px) {
+  .datetime-field .datetime-popover, .datetime-field .datetime-popover[data-above] {
+    position: fixed;
+    inset: 50% auto auto 50%;
+    max-height: calc(100dvh - 24px);
+    transform: translate(-50%, -50%);
+  }
+}

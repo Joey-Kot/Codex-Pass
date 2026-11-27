@@ -9,6 +9,39 @@ fn event(data: Value) -> Event {
 }
 
 #[test]
+fn first_token_requires_a_nonempty_generated_delta() {
+    for kind in [
+        "response.output_text.delta",
+        "response.reasoning_text.delta",
+        "response.reasoning_summary_text.delta",
+        "response.refusal.delta",
+        "response.function_call_arguments.delta",
+        "response.custom_tool_call_input.delta",
+    ] {
+        assert!(event(json!({"type":kind,"delta":"\n"})).has_output_delta());
+        for empty in [json!(""), Value::Null, json!({})] {
+            assert!(!event(json!({"type":kind,"delta":empty})).has_output_delta());
+        }
+    }
+    for kind in [
+        "response.created",
+        "response.output_item.added",
+        "response.output_text.done",
+        "response.completed",
+        "unknown.delta",
+    ] {
+        assert!(!event(json!({"type":kind,"delta":"value"})).has_output_delta());
+    }
+    let mut named = event(json!({"delta":"hello"}));
+    named.event = "response.output_text.delta".into();
+    assert!(named.has_output_delta());
+    named.data = br#"{"type":"response.created","delta":"ignored"}"#.to_vec();
+    assert!(!named.has_output_delta());
+    named.data = b"not json".to_vec();
+    assert!(!named.has_output_delta());
+}
+
+#[test]
 fn transparent_and_normalized_responses() {
     let body = br#"{ "stream": true, "model":"mock","store":false, "input":[], "x":1.0030e+5 }"#;
     assert_eq!(

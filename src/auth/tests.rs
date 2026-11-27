@@ -47,6 +47,60 @@ async fn racing_refreshes_share_the_lock_and_preserve_custom_fields() {
     server.abort();
 }
 
+#[tokio::test]
+async fn dropping_the_caller_does_not_interrupt_a_token_rotation() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("auth.json");
+    fs::write(
+        &path,
+        json!({"type":"codex","accessToken":"old","refreshToken":"test-refresh","accountId":"acct"})
+            .to_string(),
+    )
+    .unwrap();
+    let started = Arc::new(tokio::sync::Notify::new());
+    let release = Arc::new(tokio::sync::Notify::new());
+    let calls = Arc::new(AtomicUsize::new(0));
+    let app = Router::new().route(
+        "/oauth/token",
+        post({
+            let (started, release, calls) = (started.clone(), release.clone(), calls.clone());
+            move || {
+                let (started, release, calls) = (started.clone(), release.clone(), calls.clone());
+                async move {
+                    calls.fetch_add(1, Ordering::SeqCst);
+                    started.notify_one();
+                    release.notified().await;
+                    Json(json!({"access_token":"rotated","refresh_token":"rotated-refresh"}))
+                }
+            }
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/oauth/token", listener.local_addr().unwrap());
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let http = Client::builder().no_proxy().build().unwrap();
+    let pool = Pool::with_endpoint(std::slice::from_ref(&path), http, &url).unwrap();
+    let waiting = tokio::spawn({
+        let pool = pool.clone();
+        async move { pool.refresh(0, "old").await }
+    });
+    tokio::time::timeout(Duration::from_secs(5), started.notified())
+        .await
+        .unwrap();
+    waiting.abort();
+    assert!(matches!(waiting.await, Err(error) if error.is_cancelled()));
+    release.notify_one();
+
+    let next = tokio::time::timeout(Duration::from_secs(5), pool.refresh(0, "old"))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(next.token, "rotated");
+    assert_eq!(Tokens::read(&path).unwrap().refresh, "rotated-refresh");
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    server.abort();
+}
+
 #[test]
 fn flattened_files_retain_all_present_aliases_and_reject_conflicts() {
     let dir = tempdir().unwrap();

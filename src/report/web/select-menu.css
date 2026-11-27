@@ -1,0 +1,125 @@
+.select-trigger {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  padding-right: 30px;
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+}
+.select-value {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.select-extra {
+  flex: none;
+  margin-left: 6px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--menu-selected);
+  color: var(--accent-strong);
+  font-size: .8em;
+  font-variant-numeric: tabular-nums;
+}
+/* Keep the native multi-select usable when scripts are disabled. */
+.select-wrap select[multiple]:not([hidden]) { height: auto; padding: 4px; }
+.select-wrap select[multiple] option { padding: 3px 6px; }
+.select-wrap:has(select[multiple]:not([hidden])) > :is(.icon, .chevron) { display: none; }
+.select-arrow {
+  position: absolute;
+  top: 50%;
+  right: 14px;
+  width: 7px;
+  height: 7px;
+  border: solid var(--muted);
+  border-width: 0 1.5px 1.5px 0;
+  transform: translateY(-70%) rotate(45deg);
+  pointer-events: none;
+}
+.select-trigger[aria-expanded="true"] { border-color: var(--control-hover-border); }
+.select-trigger[aria-expanded="true"] .select-arrow { transform: translateY(-22%) rotate(225deg); }
+.select-trigger ~ .chevron { display: none; }
+.datetime-popover .select-arrow { right: 10px; width: 6px; height: 6px; }
+.select-trigger:disabled { color: var(--disabled-ink); cursor: default; }
+
+.select-menu {
+  position: fixed;
+  z-index: 20;
+  max-width: calc(100vw - 16px);
+  max-height: 16rem;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--control-hover-border) transparent;
+  padding: 5px;
+  border: 1px solid var(--menu-border);
+  border-radius: 12px;
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: var(--menu-shadow);
+  font-size: .94rem;
+  font-variant-numeric: tabular-nums;
+}
+.select-option {
+  position: relative;
+  display: flex;
+  align-items: center;
+  min-height: 32px;
+  padding: 6px 29px 6px 10px;
+  border-radius: 7px;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.select-option[data-active] { background: var(--menu-hover); box-shadow: inset 2px 0 var(--control-hover-border); }
+.select-option[aria-selected="true"] { color: var(--accent-strong); }
+.select-option[aria-selected="true"][data-active] { background: var(--menu-selected); }
+.select-option[aria-selected="true"]::after {
+  position: absolute;
+  right: 12px;
+  width: 5px;
+  height: 9px;
+  border: solid currentColor;
+  border-width: 0 1.5px 1.5px 0;
+  transform: translateY(-1px) rotate(45deg);
+  content: "";
+}
+.select-option[aria-disabled="true"] { color: var(--disabled-ink); cursor: default; }
+.select-menu[aria-multiselectable] .select-option::before {
+  position: absolute;
+  right: 8px;
+  width: 15px;
+  height: 15px;
+  box-sizing: border-box;
+  border: 1px solid var(--control-hover-border);
+  border-radius: 4px;
+  content: "";
+}
+.select-menu[aria-multiselectable] .select-option[aria-selected="true"]::before {
+  border-color: var(--accent-strong);
+  background: var(--menu-selected);
+}
+
+/* Keep the keyboard cue inside the field, without an additional outer ring. */
+.select-trigger:focus-visible,
+.filters :is(select, .datetime-control input, .picker-year):focus-visible,
+.sort-form select:focus-visible, .size-form select:focus-visible {
+  outline: 0;
+  border-color: var(--focus-color);
+  box-shadow: inset 0 0 0 1px var(--focus-color);
+}
+@media (max-width: 500px) {
+  .select-wrap .select-arrow { right: 10px; width: 6px; height: 6px; }
+}
+@media (pointer: coarse) {
+  .select-option { min-height: 38px; }
+}
+@media (forced-colors: active) {
+  .select-arrow { border-color: ButtonText; }
+  .select-trigger:focus-visible,
+  .filters :is(select, .datetime-control input, .picker-year):focus-visible,
+  .sort-form select:focus-visible, .size-form select:focus-visible,
+  .select-option[data-active] { outline: 2px solid Highlight; outline-offset: -2px; }
+}

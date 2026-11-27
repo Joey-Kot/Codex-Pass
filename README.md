@@ -172,11 +172,14 @@ The proxy and account commands coordinate token refresh through a sibling lock f
 | `CODEXPASS_KEY` | Proxy | One local Bearer key or a comma-separated list of keys. |
 | `CODEXPASS_AUTH_FILE` | Proxy, `quota`, `reset`, `models` | Default auth file paths. Separate multiple paths with `:` on Linux and macOS or `;` on Windows. |
 | `CODEXPASS_SQLITE` | Proxy, `sum`, `req` | Directory containing `codex-pass.sqlite`. The proxy writes the database and the report commands query it. |
+| `CODEXPASS_PRICE` | Proxy, `sum`, `req` | Optional JSON file with overrides for the built-in price table. |
 | `CODEXPASS_DEBUG` | Proxy | Path to the JSON Lines debug log. |
 | `CODEXPASS_SCHEDULED_RESTART` | Proxy | Scheduled restart interval in minutes; defaults to `60`, and `0` disables it. |
 | `CODEXPASS_UPSTREAM_TIMEOUT` | Proxy | Upstream write-idle, response-header and read-idle timeout in seconds; defaults to `300`, and `0` disables it. |
 | `CODEXPASS_MAX_REQUEST_BODY` | Proxy | Maximum size of one request body in MiB; defaults to `128`. |
-| `CODEX_PROXY_LISTEN` | Proxy | Listen address when `--listen` is omitted. Defaults to `127.0.0.1:8317`. |
+| `CODEXPASS_PROXY_LISTEN` | Proxy | Listen address when `--listen` is omitted. Defaults to `127.0.0.1:8317`. |
+| `CODEXPASS_WEB_ENABLE` | Proxy | Set to `true` to enable the web request log viewer. Off by default. |
+| `CODEXPASS_WEB_LISTEN` | Proxy | Address of the web listener when enabled. Defaults to `127.0.0.1:8888`. |
 
 Command-line paths take precedence. Explicit auth file arguments replace the whole environment list for that invocation. Repeated references to the same file are processed once in first-seen order. In proxy mode, `--codexpass-sqlite=` or `--codexpass-debug=` disables the corresponding log for that run.
 
@@ -189,6 +192,32 @@ export CODEXPASS_SQLITE=./usage
 export CODEXPASS_DEBUG=./proxy.jsonl
 ./codex-pass --codex
 ```
+
+### Web log viewer
+
+Set these variables before starting the proxy to enable the web dashboard. It opens the SQLite request history in read-only mode.
+
+```bash
+export CODEXPASS_WEB_ENABLE=true
+export CODEXPASS_WEB_LISTEN="127.0.0.1:8888"
+export CODEXPASS_SQLITE=./usage
+```
+
+Open the [Codex-Pass dashboard](http://127.0.0.1:8888/). Request logs, Usage, Models, Endpoints, and Performance default to the last 24 hours. Choose **All time** to view the full request history. Each page remembers its last applied filters when you return to it in the same browser tab. **Reset** restores the current page’s defaults. In Usage, Models, and Endpoints, selecting a model or endpoint opens its request logs for the same time range. Choose **Custom range** to pick or type a start or end time down to the second in the proxy host’s local time zone. The end includes the entire selected second. A date without a time covers the corresponding start or end of the day. On both Request logs and Usage, you can select multiple models and apply the filter to see their combined results. Choose **All models** to clear the model selection. Both pages summarize all matching requests by outcome, input and cached tokens, output and reasoning tokens, estimated amount, and success rate. The CSV export and **Copy as Markdown** buttons include all matching rows in the selected sort order. The dashboard calculates success rate as successful requests divided by the sum of successful and failed requests. A dash means there are no requests in either category. The table supports sorting, page sizes, and pagination.
+
+Overview shows the request count and per-model success rates for the past 24 hours, together with equivalent costs for the past 24 hours and the full log history. The dashboard and CLI reports use built-in prices by default. If an explicit override file cannot be loaded, the cost cards prompt you to check the file and the proxy logs the reason. Request and quota statistics remain available. A partial estimate excludes requests with missing rates or missing or invalid token counts. The quota section shows the remaining percentage and next reset for each Codex window reported by each configured account.
+
+On the Usage page, combine time, model, endpoint, and outcome filters to see token totals and a model breakdown. Select a model to open its matching requests with the filters applied. The top bar lets you choose English, Simplified Chinese, French, German, Italian, or Japanese and toggle dark mode. The dashboard starts in English with a light theme and remembers both choices in your browser. The dashboard reads the database selected by `--codexpass-sqlite` or `CODEXPASS_SQLITE` and shows setup instructions when SQLite logging is off.
+
+Request logs show output speed (TPS) and time to first token (TTFT) after Duration. TTFT measures milliseconds from the start of the request to the first nonempty output delta observed by the proxy, including streamed reasoning or tool arguments. TPS is `(output tokens − 1) / (duration − TTFT)` with both times in seconds. It requires at least two reported output tokens and a positive interval after the first. The model table averages each metric over the matching requests with a measurement for that metric. Existing rows retain `NULL` for `first_token_ms` after the database upgrade. Missing measurements appear as **—**.
+
+Below the model table, a pie chart shows each model’s share of the filtered requests. Three line charts show request volume, token consumption, and cache hit rate by start time in the proxy’s local time zone. Toggle Total, Input, Cache, or Output to compare or isolate token lines. Total adds reported input and output, and input already includes cached tokens. Cache hit rate divides cached tokens by input tokens across requests that report both with valid counts. Hover, tap, or use the arrow keys to inspect individual values.
+
+Performance shows P50, P75, P90, P95, and P99 for each model’s TPS and TTFT (ms), using linear interpolation over each metric’s recorded values. The pie chart shows how finished requests split between success, failure, and cancellation. The trend chart uses successful and failed requests as the denominator for success and failure rates, and all finished requests for the cancellation rate. Select a model to see both charts for that model within the same time range.
+
+Quota Reset shows each account’s remaining quota and next reset. For weekly windows, the timeline compares the share of quota used with the share of the seven-day window already elapsed. To redeem a reset credit, select it, check the account and credit in the dialog, and confirm. Confirmation submits the redemption to the upstream account. This page works with SQLite logging turned off.
+
+The dashboard uses HTTP without a login and listens on loopback by default. For remote access through an authenticated reverse proxy, set the forwarded `Host` to the loopback listener's address.
 
 ### Run with systemd
 
@@ -221,7 +250,7 @@ WantedBy=multi-user.target
 Save the following as `/etc/codex-pass/codex-pass.env` with permissions `0600`. Replace `sk-xxx` with your local API key. The proxy writes refreshed tokens back to `CODEXPASS_AUTH_FILE`.
 
 ```ini
-CODEX_PROXY_LISTEN="0.0.0.0:8317"
+CODEXPASS_PROXY_LISTEN="0.0.0.0:8317"
 CODEXPASS_SQLITE="/root/codex-log"
 CODEXPASS_AUTH_FILE="/root/.codex/auth.json"
 CODEXPASS_KEY="sk-xxx"
@@ -247,10 +276,20 @@ For a service that is already running, use `sudo systemctl restart codex-pass` a
 ```bash
 ./codex-pass sum --codexpass-sqlite ./usage --time 1w --human
 ./codex-pass req --codexpass-sqlite ./usage --time 1d --models gpt-6-astra,gpt-6-luna --num 20
-CODEXPASS_SQLITE=./usage ./codex-pass req --asc --num 10 --price ./prices.example.json
+CODEXPASS_SQLITE=./usage ./codex-pass req --asc --num 10
 ```
 
 For `req`, time and model filters apply before sorting and limiting. The request counts, rows, and estimated costs all use the selected records. SQLite stores request metadata and usage. The separate debug log also contains request and response bodies with credential redaction.
+
+#### Price overrides
+
+The binary includes the rates from [prices.example.json](prices.example.json). To change only the short-context output price for `gpt-6-astra`, save the following as `prices.local.json` and pass `--price prices.local.json` or set `CODEXPASS_PRICE=prices.local.json`. The command-line option takes precedence.
+
+```json
+{"models": {"gpt-6-astra": {"short_context": {"output": 0.00006}}}}
+```
+
+Omitted fields inherit their built-in values. For a new model, provide `input`, `cached_input`, and `output` in both `short_context` and `long_context`. If you specify a different currency, supply complete rates for each model you want priced in that currency. CLI reports return an error for an unreadable or invalid override file.
 
 #### Account queries and resets
 
@@ -270,7 +309,7 @@ These commands query ChatGPT directly. Pass auth files as arguments or use `CODE
 ### Command and option reference
 
 ```text
-codex-pass [--key KEY[,KEY...]] [--listen ADDRESS] [--codex] [--codexpass-sqlite DIR] [--codexpass-debug FILE] [--scheduled-restart MINUTES] [--upstream-timeout SECONDS] [--max-request-body MIB] [AUTH_FILE ...]
+codex-pass [--key KEY[,KEY...]] [--listen ADDRESS] [--codex] [--codexpass-sqlite DIR] [--codexpass-debug FILE] [--price FILE] [--scheduled-restart MINUTES] [--upstream-timeout SECONDS] [--max-request-body MIB] [AUTH_FILE ...]
 codex-pass [REPORT_OPTIONS] sum [REPORT_OPTIONS]
 codex-pass [REPORT_OPTIONS] req [REPORT_OPTIONS] [--asc | --desc] [--num N] [--models MODEL[,MODEL...]]
 codex-pass quota [AUTH_FILE ...]
@@ -282,7 +321,7 @@ codex-pass [COMMAND] --help
 | Option or argument | Applies to | Usage |
 | --- | --- | --- |
 | `--key KEY[,KEY...]` | Proxy | Set one or more local Bearer keys and override `CODEXPASS_KEY`. The proxy requires at least one key even when `--codex` is enabled. |
-| `--listen ADDRESS` | Proxy | Set the listen address, for example `127.0.0.1:8317`. Overrides `CODEX_PROXY_LISTEN`. |
+| `--listen ADDRESS` | Proxy | Set the listen address, for example `127.0.0.1:8317`. Overrides `CODEXPASS_PROXY_LISTEN`. |
 | `--codex` | Proxy | Enable the `/codex` routes. Off by default. |
 | `--codexpass-sqlite DIR` | Proxy, `sum`, `req` | Store or query `DIR/codex-pass.sqlite`. Reports require a directory from this option or `CODEXPASS_SQLITE`. |
 | `--codexpass-debug FILE` | Proxy | Write the JSON Lines debug log to `FILE`. Overrides `CODEXPASS_DEBUG`. |
@@ -291,7 +330,7 @@ codex-pass [COMMAND] --help
 | `--max-request-body MIB` | Proxy | Set the maximum size of one request body, overriding `CODEXPASS_MAX_REQUEST_BODY`. Defaults to `128` MiB. |
 | `--time RANGE` | `sum`, `req` | Filter by request start time. By default, include all recorded times. |
 | `--human` | `sum`, `req` | Format counts and token totals with compact K/M/B units. |
-| `--price FILE` | `sum`, `req` | Estimate costs using a JSON price table. [Example price table](prices.example.json) |
+| `--price FILE` | Proxy, `sum`, `req` | Apply price overrides from this JSON file. Takes precedence over `CODEXPASS_PRICE`. [Price overrides](#price-overrides) |
 | `--asc` | `req` | Show oldest requests first. |
 | `--desc` | `req` | Show newest requests first. This is the default. |
 | `--num N` | `req` | Limit results to a positive number of requests after filtering and sorting. By default, show all matches. |

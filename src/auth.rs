@@ -201,7 +201,7 @@ fn jwt_expiry(token: &str) -> Option<i64> {
 struct Credential {
     path: PathBuf,
     resolved: PathBuf,
-    tokens: Mutex<Tokens>,
+    tokens: Arc<Mutex<Tokens>>,
 }
 
 #[derive(Clone)]
@@ -237,7 +237,7 @@ impl Pool {
                 .map_err(|e| format!("stat auth file {path:?}: {e}"))?;
             if seen.insert(handle) {
                 credentials.push(Credential {
-                    tokens: Mutex::new(Tokens::read(&resolved)?),
+                    tokens: Arc::new(Mutex::new(Tokens::read(&resolved)?)),
                     path: path.clone(),
                     resolved,
                 });
@@ -293,13 +293,13 @@ impl Pool {
         rejected: Option<&str>,
     ) -> Result<Snapshot, String> {
         let credential = &self.credentials[index];
-        let mut current = credential.tokens.lock().await;
+        let mut current = credential.tokens.clone().lock_owned().await;
         if rejected.is_none() && !current.needs_refresh(Utc::now()) {
             return Ok(current.snapshot());
         }
 
         let lock = lock_file(&credential.resolved).await?;
-        let mut latest = Tokens::read(&credential.resolved)?;
+        let latest = Tokens::read(&credential.resolved)?;
         if latest.account_id != current.account_id {
             return Err(format!(
                 "account_id changed in auth file {:?}",
@@ -314,27 +314,42 @@ impl Pool {
             }
         });
         if latest.needs_refresh(Utc::now()) || rejected == Some(&latest.access) {
-            let response = self.client.post(&self.endpoint).json(&json!({
-                "grant_type":"refresh_token", "client_id":CLIENT_ID, "refresh_token":latest.refresh
-            })).send().await.map_err(|e| format!("send token refresh request: {e}"))?;
-            if !response.status().is_success() {
-                // OAuth error bodies sometimes echo credentials.
-                return Err(format!(
-                    "token refresh returned HTTP {}: OAuth endpoint rejected the refresh request",
-                    response.status().as_u16()
-                ));
-            }
-            let bytes = bounded_body(response, 1 << 20).await?;
-            let response = serde_json::from_slice(&bytes)
-                .map_err(|e| format!("parse token refresh response: {e}"))?;
+            let client = self.client.clone();
+            let endpoint = self.endpoint.clone();
             let path = credential.resolved.clone();
-            // Keep the OS lock through the atomic replacement even if the waiting request is canceled.
-            latest = tokio::task::spawn_blocking(move || {
-                let _lock = lock;
-                latest.persist(&path, response)
+            // The OAuth exchange can rotate the refresh token before the reply arrives.
+            // Keep both locks and finish persisting it even if the caller disconnects.
+            return tokio::spawn(async move {
+                let response = client
+                    .post(endpoint)
+                    .json(&json!({
+                        "grant_type": "refresh_token",
+                        "client_id": CLIENT_ID,
+                        "refresh_token": latest.refresh
+                    }))
+                    .send()
+                    .await
+                    .map_err(|e| format!("send token refresh request: {e}"))?;
+                if !response.status().is_success() {
+                    // OAuth error bodies sometimes echo credentials.
+                    return Err(format!(
+                        "token refresh returned HTTP {}: OAuth endpoint rejected the refresh request",
+                        response.status().as_u16()
+                    ));
+                }
+                let bytes = bounded_body(response, 1 << 20).await?;
+                let response = serde_json::from_slice(&bytes)
+                    .map_err(|e| format!("parse token refresh response: {e}"))?;
+                *current = tokio::task::spawn_blocking(move || {
+                    let _lock = lock;
+                    latest.persist(&path, response)
+                })
+                .await
+                .map_err(|e| format!("persist refreshed token: {e}"))??;
+                Ok(current.snapshot())
             })
             .await
-            .map_err(|e| format!("persist refreshed token: {e}"))??;
+            .map_err(|e| format!("token refresh task failed: {e}"))?;
         }
         *current = latest;
         Ok(current.snapshot())

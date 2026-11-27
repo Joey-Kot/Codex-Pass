@@ -1,6 +1,6 @@
 //! The on-disk layout is shared with existing codex-pass installations.
 use anyhow::{Context, Result, anyhow, ensure};
-use rusqlite::{Connection, OpenFlags, params};
+use rusqlite::{Connection, OpenFlags, TransactionBehavior, params};
 use std::{
     fs,
     path::Path,
@@ -10,7 +10,9 @@ use std::{
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc, oneshot};
 
 const FILENAME: &str = "codex-pass.sqlite";
-const SCHEMA: &str = "
+const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
+const SCHEMA_VERSION: i64 = 2;
+const SCHEMA_V1: &str = "
     CREATE TABLE IF NOT EXISTS request_logs (
         request_id TEXT PRIMARY KEY,
         started_at_ms INTEGER NOT NULL,
@@ -32,8 +34,7 @@ const SCHEMA: &str = "
         CHECK (reasoning_tokens IS NULL OR reasoning_tokens >= 0)
     );
     CREATE INDEX IF NOT EXISTS request_logs_started_at_idx ON request_logs(started_at_ms);
-    CREATE INDEX IF NOT EXISTS request_logs_model_idx ON request_logs(model);
-    PRAGMA user_version = 1;";
+    CREATE INDEX IF NOT EXISTS request_logs_model_idx ON request_logs(model);";
 
 pub(super) fn connection(directory: &Path, create: bool) -> Result<Connection> {
     ensure!(!directory.as_os_str().is_empty(), "log directory is empty");
@@ -83,19 +84,51 @@ pub(super) fn connection(directory: &Path, create: bool) -> Result<Connection> {
     }
     let mut db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE)
         .context("open log database")?;
-    db.busy_timeout(Duration::from_secs(5))?;
+    db.busy_timeout(BUSY_TIMEOUT)?;
     db.pragma_update(None, "journal_mode", "WAL")?;
     db.pragma_update(None, "synchronous", "FULL")?;
-    let version: i64 = db.pragma_query_value(None, "user_version", |r| r.get(0))?;
-    ensure!(
-        version <= 1,
-        "log database schema version {version} is newer than supported version 1"
-    );
-    if version == 0 {
-        let tx = db.transaction()?;
-        tx.execute_batch(SCHEMA)
-            .context("create request log schema")?;
+    let version = schema_version(&db)?;
+    // CLI reports can read an existing v1 log without upgrading it.
+    if version == 0 || (create && version < SCHEMA_VERSION) {
+        // Another proxy can upgrade the same log between our initial read and this write lock.
+        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let version = schema_version(&tx)?;
+        if version == 0 {
+            tx.execute_batch(SCHEMA_V1)
+                .context("create request log schema")?;
+        }
+        if version < 2 {
+            tx.execute_batch("ALTER TABLE request_logs ADD COLUMN first_token_ms INTEGER CHECK (first_token_ms >= 0)")
+                .context("add first-token latency to request log")?;
+            tx.pragma_update(None, "user_version", 2)?;
+        }
         tx.commit()?;
+    }
+    Ok(db)
+}
+
+fn schema_version(db: &Connection) -> Result<i64> {
+    let version = db.pragma_query_value(None, "user_version", |r| r.get(0))?;
+    ensure!(
+        version <= SCHEMA_VERSION,
+        "log database schema version {version} is newer than supported version {SCHEMA_VERSION}"
+    );
+    Ok(version)
+}
+
+pub(super) fn read_only(directory: &Path) -> Result<Connection> {
+    let db =
+        Connection::open_with_flags(directory.join(FILENAME), OpenFlags::SQLITE_OPEN_READ_ONLY)
+            .context("open log database for reading")?;
+    db.busy_timeout(BUSY_TIMEOUT)?;
+    let version: i64 = db.pragma_query_value(None, "user_version", |r| r.get(0))?;
+    if version == 1 {
+        // A dashboard reader can open an archived v1 log without modifying it.
+        // Log pagination and exports use the original rowids to pin their snapshot.
+        db.execute_batch(
+            "CREATE TEMP VIEW request_logs AS
+             SELECT rowid AS rowid, *, NULL AS first_token_ms FROM main.request_logs",
+        )?;
     }
     Ok(db)
 }
@@ -111,6 +144,7 @@ pub struct Completion {
     pub cache_read_tokens: Option<i64>,
     pub output_tokens: Option<i64>,
     pub reasoning_tokens: Option<i64>,
+    pub first_token_ms: Option<i64>,
 }
 
 const QUEUE_CAPACITY: usize = 256;
@@ -127,6 +161,10 @@ enum Operation {
         id: String,
         model: String,
         effort: String,
+    },
+    FirstToken {
+        id: String,
+        elapsed_ms: i64,
     },
     Finish {
         id: String,
@@ -155,6 +193,19 @@ impl Operation {
                     "update request log metadata: no in-progress record for {id:?}"
                 );
             }
+            Self::FirstToken { id, elapsed_ms } => {
+                let n = db
+                    .execute(
+                        "UPDATE request_logs SET first_token_ms=COALESCE(first_token_ms,?)
+                     WHERE request_id=? AND outcome='in_progress'",
+                        params![elapsed_ms, id],
+                    )
+                    .context("record first-token latency")?;
+                ensure!(
+                    n == 1,
+                    "record first-token latency: no in-progress record for {id:?}"
+                );
+            }
             Self::Finish {
                 id,
                 finished_ms,
@@ -166,9 +217,9 @@ impl Operation {
                     c.outcome
                 );
                 let n = db.execute("UPDATE request_logs SET finished_at_ms=?,model=COALESCE(?,model),reasoning_effort=COALESCE(?,reasoning_effort),
-                        input_tokens=?,cache_write_tokens=?,cache_read_tokens=?,output_tokens=?,reasoning_tokens=?,outcome=?,error_kind=?
+                        input_tokens=?,cache_write_tokens=?,cache_read_tokens=?,output_tokens=?,reasoning_tokens=?,first_token_ms=COALESCE(first_token_ms,?),outcome=?,error_kind=?
                         WHERE request_id=? AND outcome='in_progress'", params![finished_ms, optional(&c.model), optional(&c.reasoning_effort),
-                        c.input_tokens, c.cache_write_tokens, c.cache_read_tokens, c.output_tokens, c.reasoning_tokens, c.outcome,
+                        c.input_tokens, c.cache_write_tokens, c.cache_read_tokens, c.output_tokens, c.reasoning_tokens, c.first_token_ms, c.outcome,
                         optional(&c.error_kind), id]).context("finish request log")?;
                 ensure!(
                     n == 1,
@@ -305,6 +356,23 @@ pub struct Record {
 }
 
 impl Record {
+    /// Publish the first measurement to live readers without delaying output.
+    /// The caller also includes it in Completion in case the writer queue is full.
+    pub fn first_token(&self, elapsed_ms: i64) {
+        let Some(id) = &self.id else { return };
+        let Ok(slot) = self.store.command_slots.clone().try_acquire_owned() else {
+            return;
+        };
+        let _ = self.store.sender.send(Job {
+            operation: Operation::FirstToken {
+                id: id.clone(),
+                elapsed_ms,
+            },
+            ack: None,
+            _slot: Some(slot),
+        });
+    }
+
     pub async fn metadata(&self, model: &str, effort: &str) -> Result<()> {
         self.store.check()?;
         if optional(model).is_none() && optional(effort).is_none() {
@@ -388,6 +456,74 @@ mod tests {
     };
     use tempfile::tempdir;
     use tokio::time::{Duration, timeout};
+
+    #[test]
+    fn concurrent_writers_upgrade_v1_once() {
+        let directory = tempdir().unwrap();
+        let original = Connection::open(directory.path().join(FILENAME)).unwrap();
+        original.pragma_update(None, "journal_mode", "WAL").unwrap();
+        original.execute_batch(SCHEMA_V1).unwrap();
+        original.pragma_update(None, "user_version", 1).unwrap();
+        let start = std::sync::Barrier::new(4);
+        std::thread::scope(|scope| {
+            for _ in 0..4 {
+                scope.spawn(|| {
+                    start.wait();
+                    connection(directory.path(), true).unwrap();
+                });
+            }
+        });
+        assert_eq!(schema_version(&original).unwrap(), 2);
+        let columns: usize = original.query_row(
+            "SELECT COUNT(*) FROM pragma_table_info('request_logs') WHERE name='first_token_ms'",
+            [], |r| r.get(0),
+        ).unwrap();
+        assert_eq!(columns, 1);
+    }
+
+    #[tokio::test]
+    async fn first_token_is_visible_live_and_survives_cancellation_and_backpressure() {
+        let directory = tempdir().unwrap();
+        let store = Store::open(directory.path()).unwrap();
+        let reader = read_only(directory.path()).unwrap();
+        let read = |id| {
+            reader
+                .query_row(
+                    "SELECT outcome,first_token_ms FROM request_logs WHERE request_id=?",
+                    [id],
+                    |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<i64>>(1)?)),
+                )
+                .unwrap()
+        };
+
+        let live = store.begin("live", 100, "responses").await.unwrap();
+        live.first_token(12);
+        store.flush().await.unwrap();
+        assert_eq!(read("live"), ("in_progress".into(), Some(12)));
+        drop(live);
+        store.flush().await.unwrap();
+        assert_eq!(read("live"), ("canceled".into(), Some(12)));
+
+        let delayed = store.begin("delayed", 200, "responses").await.unwrap();
+        let slots = store
+            .command_slots
+            .clone()
+            .try_acquire_many_owned(QUEUE_CAPACITY as u32)
+            .unwrap();
+        delayed.first_token(0);
+        assert_eq!(read("delayed"), ("in_progress".into(), None));
+        delayed.finish_detached(
+            220,
+            Completion {
+                first_token_ms: Some(0),
+                outcome: "canceled".into(),
+                ..Default::default()
+            },
+        );
+        drop(slots);
+        store.flush().await.unwrap();
+        assert_eq!(read("delayed"), ("canceled".into(), Some(0)));
+    }
 
     // Ensure cancellation does not move sqlite access into a Drop path on
     // the runtime thread, nor strand an in-progress row after begin commits.

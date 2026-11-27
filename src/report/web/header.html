@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{title} · Codex-Pass</title>
+  <link rel="icon" type="image/svg+xml" sizes="any" href="/favicon.svg">
+  <link rel="icon" type="image/svg+xml" sizes="any" media="(prefers-color-scheme: dark)" href="/favicon-dark.svg">
+  <script src="/preferences.js"></script>
+  <link rel="stylesheet" href="/style.css">
+  <script defer src="/dashboard.js"></script>
+</head>
+<body>
+  <a class="skip-link" href="#main" data-i18n>Skip to content</a>
+  <header class="topbar">
+    <a class="brand" href="/" aria-label="Codex-Pass request logs" data-i18n-attrs="aria-label">{brand_icon}<span>Codex-Pass</span></a>
+    <div class="header-preferences" hidden>
+      <span class="select-wrap language-control">{globe_icon}
+        <select id="dashboard-language" aria-label="Language" data-i18n-attrs="aria-label">
+          <option value="en" lang="en">English</option>
+          <option value="zh-CN" lang="zh-CN">简体中文</option>
+          <option value="fr" lang="fr">Français</option>
+          <option value="de" lang="de">Deutsch</option>
+          <option value="it" lang="it">Italiano</option>
+          <option value="ja" lang="ja">日本語</option>
+        </select>
+        <span class="chevron">{chevron_icon}</span>
+      </span>
+      <button type="button" id="theme-toggle" class="theme-toggle" aria-label="Switch to dark mode" title="Switch to dark mode">
+        <span class="theme-moon">{moon_icon}</span><span class="theme-sun">{sun_icon}</span>
+      </button>
+    </div>
+  </header>
+  <aside class="sidebar">
+    <nav class="side-nav" aria-label="Main navigation" data-i18n-attrs="aria-label">{navigation}</nav>
+  </aside>
+  <main class="main-content" id="main" data-view="{view}">
+    <h1 class="sr-only" data-i18n>{title}</h1>

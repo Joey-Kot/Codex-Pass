@@ -11,6 +11,7 @@ use std::{
     collections::HashMap,
     fs,
     sync::{Arc, Mutex},
+    time::Duration,
 };
 use tokio::task::JoinHandle;
 
@@ -46,12 +47,10 @@ impl Fixture {
             .unwrap();
         let pool =
             Pool::with_endpoint(&paths, http.clone(), &format!("{base}oauth/token")).unwrap();
+        let mut api = AccountApi::new(pool, http);
+        api.base = base.parse().unwrap();
         Self {
-            api: AccountApi {
-                pool,
-                http,
-                base: base.parse().unwrap(),
-            },
+            api,
             _dir: dir,
             server,
         }
@@ -75,6 +74,48 @@ impl Fixture {
             String::from_utf8(stderr).unwrap(),
         )
     }
+}
+
+#[tokio::test]
+async fn account_request_deadlines_do_not_wrap_oauth_refresh() {
+    let timeout = Duration::from_millis(250);
+    let app = Router::new()
+        .route(
+            "/wham/usage",
+            get(|headers: HeaderMap| async move {
+                if headers["authorization"] == "Bearer a-access" {
+                    return StatusCode::UNAUTHORIZED.into_response();
+                }
+                assert_eq!(headers["authorization"], "Bearer rotated");
+                Json(json!({"plan_type":"plus"})).into_response()
+            }),
+        )
+        .route(
+            "/oauth/token",
+            post(move || async move {
+                tokio::time::sleep(timeout * 2).await;
+                Json(json!({"access_token":"rotated","refresh_token":"rotated-refresh"}))
+            }),
+        )
+        .route(
+            "/wham/rate-limit-reset-credits",
+            get(std::future::pending::<Json<Value>>),
+        );
+    let fixture = Fixture::new(app, &["a"]).await;
+    let mut api = AccountApi::new(fixture.api.pool.clone(), fixture.api.http.clone())
+        .with_request_timeout(timeout);
+    api.base = fixture.api.base.clone();
+
+    let usage = api.usage(0).await.unwrap();
+    assert_eq!(usage.plan_type.as_deref(), Some("plus"));
+    let auth: Value = serde_json::from_slice(&fs::read(fixture.api.pool.path(0)).unwrap()).unwrap();
+    assert_eq!(auth["refreshToken"], "rotated-refresh");
+    let error = tokio::time::timeout(Duration::from_secs(5), api.credits(0))
+        .await
+        .unwrap()
+        .err()
+        .unwrap();
+    assert!(error.downcast_ref::<reqwest::Error>().unwrap().is_timeout());
 }
 
 #[tokio::test]

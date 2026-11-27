@@ -31,6 +31,43 @@ pub struct Event {
 }
 
 impl Event {
+    /// A content-bearing increment is observable before completion. A response
+    /// envelope, item announcement or final snapshot cannot establish TTFT.
+    pub(crate) fn has_output_delta(&self) -> bool {
+        #[derive(Deserialize)]
+        struct Delta<'a> {
+            #[serde(rename = "type")]
+            kind: Option<String>,
+            #[serde(borrow)]
+            delta: Option<&'a RawValue>,
+        }
+        let Ok(delta) = serde_json::from_slice::<Delta>(&self.data) else {
+            return false;
+        };
+        let kind = delta
+            .kind
+            .as_deref()
+            .filter(|s| !s.is_empty())
+            .unwrap_or(&self.event);
+        matches!(
+            kind,
+            "response.output_text.delta"
+                | "response.refusal.delta"
+                | "response.reasoning_text.delta"
+                | "response.reasoning_summary_text.delta"
+                | "response.function_call_arguments.delta"
+                | "response.custom_tool_call_input.delta"
+                | "response.mcp_call_arguments.delta"
+                | "response.code_interpreter_call_code.delta"
+                | "response.apply_patch_call_operation_diff.delta"
+                | "response.output_audio_transcript.delta"
+        ) && delta.delta.is_some_and(|value| {
+            // The raw JSON string can contain escaped text (even just whitespace).
+            let raw = value.get().as_bytes();
+            raw.starts_with(b"\"") && raw.len() > 2
+        })
+    }
+
     /// Observational only. A malformed or oversized event must never interrupt
     /// a transparent stream or prevent tracing later terminal events.
     pub fn terminal(&self) -> Option<(String, Value)> {

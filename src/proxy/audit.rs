@@ -29,6 +29,7 @@ impl Audit {
         endpoint: &str,
     ) -> anyhow::Result<Self> {
         let id = format!("req_{}", uuid::Uuid::new_v4().simple());
+        let started = Instant::now();
         let record = match store {
             Some(db) => Some(
                 db.begin(&id, Utc::now().timestamp_millis(), endpoint)
@@ -42,7 +43,7 @@ impl Audit {
             logger,
             record,
             completion: Completion::default(),
-            started: Instant::now(),
+            started,
             first_event_ms: None,
             account: None,
             usage: None,
@@ -81,10 +82,19 @@ impl Audit {
             self.account = Some((index, cache.to_owned(), session.to_owned()));
         }
     }
-    pub fn event(&mut self, event: &Event) {
+    pub fn event(&mut self, event: &Event, received_at: Instant) {
+        if let Some(record) = &self.record
+            && self.completion.first_token_ms.is_none()
+            && self.completion.outcome.is_empty()
+            && event.has_output_delta()
+            && let Ok(ms) = i64::try_from(received_at.duration_since(self.started).as_millis())
+        {
+            self.completion.first_token_ms = Some(ms);
+            record.first_token(ms);
+        }
         if self.logger.is_some() {
             self.first_event_ms
-                .get_or_insert_with(|| self.started.elapsed().as_millis() as u64);
+                .get_or_insert_with(|| received_at.duration_since(self.started).as_millis() as u64);
             self.log("UPSTREAM_SSE", || {
                 json!({
                     "event":event.event, "id":event.id, "data":String::from_utf8_lossy(&event.data)
