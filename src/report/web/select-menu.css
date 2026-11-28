@@ -34,8 +34,6 @@
   padding: 5px;
   overflow: auto;
   overscroll-behavior: contain;
-  scrollbar-width: thin;
-  scrollbar-color: var(--control-hover-border) transparent;
   border: 1px solid var(--menu-border);
   border-radius: 10px;
   background: var(--surface);

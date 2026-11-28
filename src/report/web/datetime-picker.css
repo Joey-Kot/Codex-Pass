@@ -124,8 +124,6 @@
   padding: 0 3px;
   overflow: auto;
   overscroll-behavior: contain;
-  scrollbar-width: thin;
-  scrollbar-color: var(--control-hover-border) transparent;
 }
 .picker-time-option {
   min-height: 27px;

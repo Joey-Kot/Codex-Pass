@@ -32,30 +32,36 @@ function chartRangeLabel(start, end, locale, axis) {
 }
 
 function drawRingLabels(context, { x, y, inner }, count, caption, style) {
-  // Fit both lines inside a centered rectangle inscribed in the donut hole.
-  const width = inner * 1.64;
-  const height = inner;
-  const gap = Math.min(3, inner * .1);
+  const gap = Math.min(4, inner * .1);
   const lines = [
     { text: count, size: Math.min(34, inner * .60), weight: 690, color: "--ink" },
     { text: caption, size: Math.min(12, inner * .35), weight: 400, color: "--chart-axis-text" },
   ];
-  const font = (weight, size) => `${weight} ${size}px ${style.fontFamily}`;
   context.textAlign = "center";
   context.textBaseline = "middle";
-  for (const line of lines) {
-    context.font = font(line.weight, line.size);
-    line.size *= Math.min(1, width / Math.max(1, context.measureText(line.text).width));
-  }
-  const textHeight = lines[0].size + lines[1].size;
-  const scale = Math.min(1, (height - gap) / textHeight);
-  let top = y - (textHeight * scale + gap) / 2;
-  for (const { text, size, weight, color } of lines) {
-    const fitted = size * scale;
-    context.font = font(weight, fitted);
-    context.fillStyle = style.getPropertyValue(color).trim();
-    context.fillText(text, x, top + fitted / 2);
-    top += fitted + gap;
+  const measured = lines.map(({ text, size, weight, color }) => {
+    const font = `${weight} ${size}px ${style.fontFamily}`;
+    context.font = font;
+    const metrics = context.measureText(text);
+    const { actualBoundingBoxLeft: left, actualBoundingBoxRight: right,
+      actualBoundingBoxAscent: ascent, actualBoundingBoxDescent: descent } = metrics;
+    return {
+      text, font, color,
+      width: left + right || metrics.width,
+      height: ascent + descent || size,
+      offsetX: (left - right) / 2 || 0,
+      offsetY: (ascent - descent) / 2 || 0,
+    };
+  });
+  for (const [i, { scale, offsetY }] of layoutRingLabels(inner, measured, gap).entries()) {
+    const line = measured[i];
+    context.save();
+    context.translate(x, y + offsetY);
+    context.scale(scale, scale);
+    context.font = line.font;
+    context.fillStyle = style.getPropertyValue(line.color).trim();
+    context.fillText(line.text, line.offsetX, line.offsetY);
+    context.restore();
   }
 }
 

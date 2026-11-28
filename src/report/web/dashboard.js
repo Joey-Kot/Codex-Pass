@@ -100,31 +100,53 @@ if (currentPage && !mobileDashboard.matches) {
   if (overshoot > 0) navigation.scrollLeft += overshoot;
 }
 
+function layoutRingLabels(innerRadius, sizes, gap = 0) {
+  const paddedDiameter = 2 * (innerRadius - Math.min(8, innerRadius * .16));
+  // The corners of this rectangle fit inside the padded circle.
+  const width = paddedDiameter * .85;
+  const height = paddedDiameter * .51;
+  const fitted = sizes.map((line) => {
+    const scale = Math.min(1, width / Math.max(1, line.width));
+    return { scale, height: line.height * scale };
+  });
+  const stackedHeight = fitted.reduce((sum, line) => sum + line.height, gap * (fitted.length - 1));
+  const heightScale = Math.min(1, height / Math.max(1, stackedHeight));
+  let top = -stackedHeight * heightScale / 2;
+  return fitted.map((line) => {
+    const lineHeight = line.height * heightScale;
+    const placement = { scale: line.scale * heightScale, offsetY: top + lineHeight / 2 };
+    top += lineHeight + gap * heightScale;
+    return placement;
+  });
+}
+
 const activityTotal = document.querySelector(".activity-total");
 if (activityTotal) {
+  const svg = activityTotal.parentElement.querySelector("svg");
+  const track = svg.querySelector(".ring-track");
   const lines = Array.from(activityTotal.children);
   function fitActivityTotal() {
-    const { clientWidth, clientHeight } = activityTotal;
-    if (clientWidth <= 1 || !clientHeight) return;
-    for (const line of lines) line.style.removeProperty("font-size");
-    // Rounded glyph widths can still run over at the first fitted size.
-    for (let pass = 0; pass < 4; pass++) {
-      const sizes = lines.map((line) => ({
-        fontSize: parseFloat(getComputedStyle(line).fontSize),
-        widthScale: Math.min(1, (clientWidth - 1) / Math.max(1, line.scrollWidth)),
-        height: line.getBoundingClientRect().height,
-      }));
-      const textHeight = sizes.reduce((sum, { height, widthScale }) => sum + height * widthScale, 0);
-      const heightScale = Math.min(1, clientHeight / textHeight);
-      if (heightScale === 1 && sizes.every(({ widthScale }) => widthScale === 1)) break;
-      for (const [i, { fontSize, widthScale }] of sizes.entries()) {
-        const scale = widthScale * heightScale;
-        if (scale < 1) lines[i].style.fontSize = fontSize * scale + "px";
-      }
+    const diameter = parseFloat(getComputedStyle(svg).width);
+    if (!(diameter > 0)) return;
+    const stroke = parseFloat(getComputedStyle(track).strokeWidth);
+    const inner = (track.r.baseVal.value - stroke / 2) * diameter / svg.viewBox.baseVal.width;
+    activityTotal.classList.add("labels-fitted");
+    const sizes = lines.map((line) => {
+      // Resolved layout dimensions exclude the visual transform and browser zoom.
+      const { width, height } = getComputedStyle(line);
+      return { width: parseFloat(width), height: parseFloat(height) };
+    });
+    for (const [i, { scale, offsetY }] of layoutRingLabels(inner, sizes).entries()) {
+      lines[i].style.setProperty("--ring-label-scale", scale);
+      lines[i].style.setProperty("--ring-label-offset", offsetY + "px");
     }
   }
   fitActivityTotal();
-  if (typeof ResizeObserver !== "undefined") new ResizeObserver(fitActivityTotal).observe(activityTotal);
+  if (typeof ResizeObserver !== "undefined") {
+    const observer = new ResizeObserver(fitActivityTotal);
+    observer.observe(svg);
+    for (const line of lines) observer.observe(line);
+  }
   window.addEventListener("resize", fitActivityTotal);
   document.fonts?.addEventListener("loadingdone", fitActivityTotal);
 }
