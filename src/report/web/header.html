@@ -13,7 +13,8 @@
 <body>
   <a class="skip-link" href="#main" data-i18n>Skip to content</a>
   <header class="topbar">
-    <a class="brand" href="/" aria-label="Codex-Pass request logs" data-i18n-attrs="aria-label">{brand_icon}<span>Codex-Pass</span></a>
+    <a class="brand" href="/" data-time-filter aria-label="Codex-Pass request logs" data-i18n-attrs="aria-label">{brand_icon}<span>Codex-Pass</span></a>
+    <nav class="site-nav" id="site-navigation" aria-label="Main navigation" data-i18n-attrs="aria-label">{navigation}</nav>
     <div class="header-preferences" hidden>
       <span class="select-wrap language-control">{globe_icon}
         <select id="dashboard-language" aria-label="Language" data-i18n-attrs="aria-label">
@@ -26,13 +27,14 @@
         </select>
         <span class="chevron">{chevron_icon}</span>
       </span>
-      <button type="button" id="theme-toggle" class="theme-toggle" aria-label="Switch to dark mode" title="Switch to dark mode">
-        <span class="theme-moon">{moon_icon}</span><span class="theme-sun">{sun_icon}</span>
+      <button type="button" id="theme-toggle" class="icon-button theme-toggle" aria-label="Switch to dark mode" title="Switch to dark mode">
+        <span class="theme-sun">{sun_icon}</span><span class="theme-moon">{moon_icon}</span>
+      </button>
+      <button type="button" class="icon-button mobile-nav-toggle" id="mobile-nav-toggle" aria-controls="site-navigation" aria-expanded="false" aria-label="Open navigation" data-i18n-attrs="aria-label">
+        <span class="nav-open-icon">{menu_icon}</span><span class="nav-close-icon">{close_icon}</span>
       </button>
     </div>
+    <div class="mobile-nav-backdrop" hidden></div>
   </header>
-  <aside class="sidebar">
-    <nav class="side-nav" aria-label="Main navigation" data-i18n-attrs="aria-label">{navigation}</nav>
-  </aside>
   <main class="main-content" id="main" data-view="{view}">
-    <h1 class="sr-only" data-i18n>{title}</h1>
+    <h1 class="page-title" data-i18n>{title}</h1>

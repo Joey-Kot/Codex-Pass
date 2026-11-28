@@ -111,6 +111,7 @@ pub fn router_with_overview(
         .route("/preferences.js", get(preferences_script))
         .route("/dashboard.js", get(insights::script))
         .route("/usage-chart.js", get(usage_chart_script))
+        .route("/grouped-chart.js", get(grouped_chart_script))
         .route("/performance-charts.js", get(performance_chart_script))
         .route("/style.css", get(stylesheet))
         .layer(Extension(Arc::new(Snapshots::default())))
@@ -186,6 +187,11 @@ async fn dark_favicon() -> impl IntoResponse {
 
 async fn font_asset(axum::extract::Path(file): axum::extract::Path<String>) -> Response {
     let (mime, bytes): (&str, &[u8]) = match file.as_str() {
+        "rubik.woff2" => ("font/woff2", include_bytes!("web/fonts/rubik.woff2")),
+        "rubik-LICENSE.txt" => (
+            "text/plain; charset=utf-8",
+            include_bytes!("web/fonts/rubik-LICENSE.txt"),
+        ),
         "noto-sans.woff2" => ("font/woff2", include_bytes!("web/fonts/noto-sans.woff2")),
         "ubuntu-sans.woff2" => ("font/woff2", include_bytes!("web/fonts/ubuntu-sans.woff2")),
         "noto-sans-LICENSE.txt" => (
@@ -225,7 +231,9 @@ async fn stylesheet() -> impl IntoResponse {
             "\n",
             include_str!("web/select-menu.css"),
             "\n",
-            include_str!("web/quota_reset/style.css")
+            include_str!("web/quota_reset/style.css"),
+            "\n",
+            include_str!("web/mobile.css")
         ),
     )
 }
@@ -236,9 +244,24 @@ async fn usage_chart_script() -> impl IntoResponse {
         concat!(
             include_str!("web/chart-time.js"),
             "\n",
+            include_str!("web/line-chart.js"),
+            "\n",
             include_str!("web/usage-pie.js"),
             "\n",
             include_str!("web/usage-chart.js")
+        ),
+    )
+}
+
+async fn grouped_chart_script() -> impl IntoResponse {
+    (
+        [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
+        concat!(
+            include_str!("web/chart-time.js"),
+            "\n",
+            include_str!("web/line-chart.js"),
+            "\n",
+            include_str!("web/grouped-chart.js")
         ),
     )
 }
@@ -395,6 +418,7 @@ impl Search {
         } else if !time.is_empty() {
             let duration = match time {
                 "1h" => TimeDelta::hours(1),
+                "6h" => TimeDelta::hours(6),
                 "24h" => TimeDelta::hours(24),
                 "7d" => TimeDelta::days(7),
                 "30d" => TimeDelta::days(30),
@@ -642,7 +666,6 @@ async fn index(
     .and_then(|result| result);
     match result {
         Ok(results) => {
-            page::form(&mut html, &search, &results.models, page::FilterView::Logs);
             page::results(&mut html, &search, &results, &settings);
             finish(StatusCode::OK, html)
         }

@@ -40,27 +40,59 @@ fn page_for(directory: &Path, search: Search) -> Page {
 // Read the destination and numeric cells for a displayed category, independently
 // of the query parameter order and the presentation classes used for the cells.
 fn group_row<'a>(html: &'a str, category: &str) -> (String, Vec<&'a str>) {
-    let label = format!(">{}</a>", page::escape(category));
-    let (before, after) = html.split_once(&label).unwrap();
+    let label = page::escape(category);
+    let (before, after) = html
+        .split_once(&format!(">{label}</a>"))
+        .or_else(|| html.split_once(&format!(">{label}</span></a>")))
+        .unwrap();
     let href = before
         .rsplit_once("href=\"")
         .unwrap()
         .1
-        .trim_end_matches('"');
+        .split_once('"')
+        .unwrap()
+        .0;
     let row = after.split_once("</tr>").unwrap().0;
     let cells = row
         .split("<td")
         .skip(1)
         .map(|cell| {
-            cell.split_once('>')
+            let content = cell
+                .split_once('>')
                 .unwrap()
                 .1
                 .split_once("</td>")
                 .unwrap()
-                .0
+                .0;
+            content
+                .split_once("<strong>")
+                .map_or(content, |(_, value)| {
+                    value.split_once("</strong>").unwrap().0
+                })
         })
         .collect();
     (href.replace("&amp;", "&"), cells)
+}
+
+fn grouped_chart_data(html: &str) -> serde_json::Value {
+    let (table, chart) = html.split_once(r#"id="grouped-chart""#).unwrap();
+    assert!(table.contains("</table>"), "chart should follow the table");
+    let encoded = chart
+        .split_once(r#"data-series=""#)
+        .unwrap()
+        .1
+        .split_once('"')
+        .unwrap()
+        .0;
+    serde_json::from_str(
+        &encoded
+            .replace("&quot;", "\"")
+            .replace("&#39;", "'")
+            .replace("&lt;", "<")
+            .replace("&gt;", ">")
+            .replace("&amp;", "&"),
+    )
+    .unwrap()
 }
 
 #[tokio::test]
@@ -152,24 +184,77 @@ async fn grouped_time_filters_count_outcomes_and_keep_the_drill_down_stable() {
     );
     let app = router(Some(directory.path().into()), None);
     let mut drill_links = Vec::new();
-    for (path, category) in [("/models", model), ("/endpoints", endpoint)] {
-        let query = "?time=custom&from=2026-11-27+12:34:56&to=2026-11-27T12:34:56";
+    let query = "?time=custom&from=2026-11-27+12:34:56&to=2026-11-27T12:34:56";
+    for (path, category, other) in [
+        ("/models", model, "other model"),
+        ("/endpoints", endpoint, "other endpoint"),
+    ] {
         let (status, _, html) = get(&app, &format!("{path}{query}"), "localhost").await;
         assert_eq!(status, StatusCode::OK);
         let (href, counts) = group_row(&html, category);
         assert_eq!(counts, ["4", "1", "1", "1", "1", "50.00%"]);
+        let chart = grouped_chart_data(&html);
+        assert_eq!(chart["buckets"].as_array().unwrap().len(), 1);
+        assert_eq!(
+            chart["interval"],
+            serde_json::json!({"count": 1, "unit": "second"})
+        );
+        assert_eq!(
+            chart["series"],
+            serde_json::json!([
+                {"name": category, "requests": 4, "points": {"0": 4}},
+                {"name": other, "requests": 1, "points": {"0": 1}}
+            ])
+        );
         drill_links.push(href);
     }
+    let (_, _, longer) = get(
+        &app,
+        "/endpoints?time=custom&from=2026-11-27T12:34:56&to=2026-11-27T12:34:58",
+        "localhost",
+    )
+    .await;
+    let chart = grouped_chart_data(&longer);
+    assert_eq!(chart["buckets"].as_array().unwrap().len(), 3);
+    assert_eq!(
+        chart["series"][0],
+        serde_json::json!({"name": endpoint, "requests": 5, "points": {"0": 4, "1": 1}})
+    );
 
     insert("backfilled", 300, model, endpoint, "success");
     for href in drill_links {
         let (status, _, logs) = get(&app, &href, "localhost").await;
         assert_eq!(status, StatusCode::OK);
-        assert!(logs.contains(">4 requests</h2>"));
+        assert!(logs.contains(">4 requests</span>"));
         for id in ["first", "failed", "canceled", "last"] {
             assert!(logs.contains(&format!("Request ID {id}\"")), "{href}: {id}");
         }
     }
+    let (status, _, all) = get(&app, "/outcomes", "localhost").await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(all.contains(r#"value="" selected>All time</option>"#));
+    let (status, _, filtered) = get(&app, &format!("/outcomes{query}"), "localhost").await;
+    assert_eq!(status, StatusCode::OK);
+    let (href, counts) = group_row(&filtered, "Succeeded");
+    assert_eq!(counts, ["3", "50.00%", "2026-11-27 12:34:56"]);
+    assert_eq!(
+        grouped_chart_data(&filtered)["series"],
+        serde_json::json!([
+            {"name": "success", "requests": 3, "points": {"0": 3}},
+            {"name": "canceled", "requests": 1, "points": {"0": 1}},
+            {"name": "failure", "requests": 1, "points": {"0": 1}},
+            {"name": "in_progress", "requests": 1, "points": {"0": 1}}
+        ]),
+    );
+    db.execute(
+        "INSERT INTO request_logs (request_id, started_at_ms, endpoint, outcome)
+         VALUES ('later-write', ?, 'responses', 'success')",
+        [start + 700],
+    )
+    .unwrap();
+    let (status, _, logs) = get(&app, &href, "localhost").await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(logs.contains(">3 requests</span>") && !logs.contains("Request ID later-write"));
 }
 
 #[tokio::test]
@@ -206,7 +291,7 @@ async fn success_rates_only_count_successes_and_failures() {
         assert_eq!(counts[0], expected);
         let (status, _, logs) = get(&app, &href, "localhost").await;
         assert_eq!(status, StatusCode::OK);
-        assert!(logs.contains(&format!(">{} requests</h2>", counts[1])));
+        assert!(logs.contains(&format!(">{} requests</span>", counts[1])));
     }
 }
 
@@ -257,30 +342,31 @@ async fn filtered_summary_matches_on_logs_and_usage_including_pricing() {
     assert_eq!(summaries[0], summaries[1]);
     let mut rest = summaries[0].as_str();
     for expected in [
-        "Requests",
-        "Total",
+        "Request activity",
         "12",
+        "Requests",
         "Succeeded",
         "9",
         "Failed",
         "1",
         "Canceled",
         "1",
+        "Unfinished",
+        "1",
+        "Success rate",
+        "90.00%",
         "Input tokens",
-        "Input",
         "2.99M",
         "Cached",
         "220.00K",
         "Output tokens",
-        "Output",
         "11.00K",
         "Reasoning",
         "33",
         "Amount",
-        "USD 31.055",
-        "Partial · 1 unpriced request",
-        "Success rate",
-        "90.00%",
+        "$31.055",
+        "Partial amount",
+        "1 unpriced request",
     ] {
         rest = rest
             .split_once(&format!(">{expected}<"))
@@ -288,20 +374,20 @@ async fn filtered_summary_matches_on_logs_and_usage_including_pricing() {
             .1;
     }
     for (query, expected, note) in [
-        ("model=unpriced", "—", "Partial · 1 unpriced request"),
-        ("model=absent", "USD 0.00", ""),
+        ("model=unpriced", "—", "1 unpriced request"),
+        ("model=absent", "$0.00", ""),
     ] {
         let (status, _, html) = get(&app, &format!("/?time=&{query}"), "localhost").await;
         assert_eq!(status, StatusCode::OK);
         let amount = html
-            .split_once(">Amount</span>")
+            .split_once(">Amount</h2>")
             .unwrap()
             .1
             .split_once("</article>")
             .unwrap()
             .0;
         assert!(amount.contains(&format!(">{expected}</strong>")));
-        assert_eq!(amount.contains("metric-note"), !note.is_empty());
+        assert_eq!(amount.contains("price-note"), !note.is_empty());
         assert!(amount.contains(note));
     }
 }
@@ -373,6 +459,10 @@ async fn grouped_time_filters_handle_presets_one_sided_ranges_and_invalid_input(
         let Query(drill) = Query::<Search>::try_from_uri(&href.parse().unwrap()).unwrap();
         assert_eq!(drill.time.as_deref(), Some("1h"));
         assert!(drill.as_of.is_some());
+        let (status, _, six_hours) = get(&app, &format!("{path}?time=6h"), "localhost").await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(six_hours.contains(">older</a>"));
+        assert!(six_hours.contains(r#"value="6h" selected>Last 6 hours</option>"#));
 
         let (status, _, one_sided) = get(
             &app,
@@ -390,6 +480,9 @@ async fn grouped_time_filters_handle_presets_one_sided_ranges_and_invalid_input(
         .await;
         assert_eq!(status, StatusCode::OK);
         assert!(empty.contains("empty-state") && !empty.contains(">recent</a>"));
+        let chart = grouped_chart_data(&empty);
+        assert_eq!(chart["buckets"], serde_json::json!([]));
+        assert_eq!(chart["series"], serde_json::json!([]));
         let (status, _, error) = get(
             &app,
             &format!("{path}?time=custom&from=invalid"),
@@ -612,7 +705,7 @@ async fn model_selection_is_shared_by_logs_usage_navigation_and_exports() {
     let query = "?time=&model=a&model=b%2Ca%2B%26&outcome=success&per_page=10&sort=oldest";
     let (status, _, logs) = get(&app, &format!("/{query}"), "localhost").await;
     assert_eq!(status, StatusCode::OK);
-    assert!(logs.contains(">11 requests</h2>") && logs.contains("Showing 1–10 of 11"));
+    assert!(logs.contains(">11 requests</span>") && logs.contains("Showing 1–10 of 11"));
     let links: Vec<_> = logs
         .split('"')
         .filter(|s| s.starts_with("/?") || s.starts_with("/export."))
@@ -822,7 +915,7 @@ async fn paging_and_exports_see_the_same_records_after_a_request_finishes() {
     let filter = "/?time=1h&as_of=7200000&model=alpha&outcome=success&per_page=10";
     let (status, _, first) = get(&app, filter, "localhost").await;
     assert_eq!(status, StatusCode::OK);
-    assert!(first.contains(">12 requests</h2>"));
+    assert!(first.contains(">12 requests</span>"));
     assert!(first.contains("Request ID ready-02\""));
     let attribute = |html: &str, marker: &str| {
         html.rsplit_once(marker)
@@ -841,7 +934,7 @@ async fn paging_and_exports_see_the_same_records_after_a_request_finishes() {
     let markdown = attribute(&first, "data-markdown-url=\"");
     let (_, _, unfinished) = get(&app, "/?time=&model=draft&q=Unfinished", "localhost").await;
     let unfinished_csv = attribute(&unfinished, "class=\"icon-button export\" href=\"");
-    assert!(unfinished.contains(">1 request</h2>"));
+    assert!(unfinished.contains(">1 request</span>"));
 
     db.execute(
         "UPDATE request_logs SET outcome='success', finished_at_ms=3603000, model='alpha',
@@ -858,7 +951,7 @@ async fn paging_and_exports_see_the_same_records_after_a_request_finishes() {
 
     let (status, _, second) = get(&app, &next, "localhost").await;
     assert_eq!(status, StatusCode::OK);
-    assert!(second.contains(">12 requests</h2>"));
+    assert!(second.contains(">12 requests</span>"));
     assert!(second.contains("Request ID ready-00\"") && second.contains("Request ID ready-01\""));
     assert!(!second.contains("Request ID ready-02\""));
     for (route, header_rows) in [(&csv, 1), (&markdown, 2)] {
@@ -873,7 +966,7 @@ async fn paging_and_exports_see_the_same_records_after_a_request_finishes() {
     assert!(unfinished.contains(",\"draft\",\"in_progress\",,\"high\","));
     assert!(!unfinished.contains("xhigh"));
     let (_, _, fresh) = get(&app, filter, "localhost").await;
-    assert!(fresh.contains(">14 requests</h2>") && fresh.contains("Request ID pending\""));
+    assert!(fresh.contains(">14 requests</span>") && fresh.contains("Request ID pending\""));
 
     let restarted = router(Some(directory.path().into()), None);
     let (status, headers, _) = get(&restarted, &next, "localhost").await;
@@ -1057,8 +1150,8 @@ async fn measured_and_unmeasured_requests_keep_their_performance_columns_in_expo
         performance_fields.find(">TTFT (ms)</th>").unwrap()
             < performance_fields.find(">Input</th>").unwrap()
     );
-    assert!(body.contains(r#"<td class="number">50.00</td><td class="number">123</td>"#));
-    assert!(body.contains(r#"<td class="number">—</td><td class="number">—</td>"#));
+    assert!(body.contains(r#"data-label="TPS">50.00</td><td class="number log-ttft" data-i18n-attrs="data-label" data-label="TTFT (ms)">123</td>"#));
+    assert!(body.contains(r#"data-label="TPS">—</td><td class="number log-ttft" data-i18n-attrs="data-label" data-label="TTFT (ms)">—</td>"#));
 
     let (status, _, csv) = get(&app, "/export.csv", "localhost").await;
     assert_eq!(status, StatusCode::OK);
@@ -1148,7 +1241,11 @@ async fn web_without_usage_config_shows_setup_and_serves_only_web_routes() {
     let (status, headers, css) = get(&app, "/style.css", "[::1]:8888").await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(headers[header::CONTENT_TYPE], "text/css; charset=utf-8");
-    for path in ["/fonts/noto-sans.woff2", "/fonts/ubuntu-sans.woff2"] {
+    for path in [
+        "/fonts/rubik.woff2",
+        "/fonts/noto-sans.woff2",
+        "/fonts/ubuntu-sans.woff2",
+    ] {
         assert!(css.contains(path));
         let request = Request::get(path)
             .header(header::HOST, "[::1]:8888")

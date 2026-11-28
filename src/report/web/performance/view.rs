@@ -1,11 +1,16 @@
 use super::{data::Report, format_tps, format_ttft};
-use crate::report::{format::success_rate, web::page};
+use crate::report::{
+    format::success_rate,
+    web::{Search, page},
+};
 use anyhow::Result;
 use std::fmt::Write;
 
-const RATE_NOTE: &str = r#"<p class="performance-note" data-i18n>Success and failure rates use succeeded and failed requests. Cancellation rate and pie shares use all finished requests.</p>"#;
-
-pub(in crate::report::web) fn render(html: &mut String, report: &Report) -> Result<()> {
+pub(in crate::report::web) fn render(
+    html: &mut String,
+    search: &Search,
+    report: &Report,
+) -> Result<()> {
     let charts = serde_json::to_string(&report.charts)?;
     write!(
         html,
@@ -14,7 +19,8 @@ pub(in crate::report::web) fn render(html: &mut String, report: &Report) -> Resu
     )?;
 
     let [succeeded, failed, canceled] = report.charts.overall.totals;
-    html.push_str(r#"<section class="metrics performance-metrics" aria-label="Request statistics" data-i18n-attrs="aria-label">"#);
+    html.push_str(r#"<section class="results performance-summary"><div class="performance-toolbar">
+        <div class="metrics performance-metrics" role="group" aria-label="Request statistics" data-i18n-attrs="aria-label">"#);
     for (class, icon, label, rate) in [
         (
             "succeeded",
@@ -43,23 +49,35 @@ pub(in crate::report::web) fn render(html: &mut String, report: &Report) -> Resu
             page::icon(icon)
         )?;
     }
+    html.push_str("</div>");
+    page::time_form(html, search, "/performance");
+    html.push_str("</div>");
+    rate_note(html)?;
     html.push_str("</section>");
-    html.push_str(RATE_NOTE);
     chart_pair(html, "overall")?;
     model_table(html, report)?;
 
     write!(
         html,
         r#"<dialog id="performance-dialog" class="performance-dialog" aria-labelledby="performance-dialog-title">
-          <header class="results-header"><h2 id="performance-dialog-title" data-dialog-model></h2>
+          <header class="results-header"><span class="section-icon">{}</span><h2 id="performance-dialog-title" data-dialog-model></h2>
           <button type="button" class="icon-button" data-dialog-close autofocus aria-label="Close" title="Close" data-i18n-attrs="aria-label title">{}</button>
           </header>"#,
+        page::icon("box"),
         page::icon("close")
     )?;
-    html.push_str(RATE_NOTE);
+    rate_note(html)?;
     chart_pair(html, "model")?;
     html.push_str(r#"</dialog></div><script defer src="/performance-charts.js"></script>"#);
     Ok(())
+}
+
+fn rate_note(html: &mut String) -> core::fmt::Result {
+    write!(
+        html,
+        r#"<p class="performance-note">{}<span data-i18n>Success and failure rates use succeeded and failed requests. Cancellation rate and pie shares use all finished requests.</span></p>"#,
+        page::icon("info")
+    )
 }
 
 fn chart_pair(html: &mut String, id: &str) -> core::fmt::Result {
@@ -91,16 +109,20 @@ fn chart_pair(html: &mut String, id: &str) -> core::fmt::Result {
 }
 
 fn model_table(html: &mut String, report: &Report) -> core::fmt::Result {
-    html.push_str(
+    write!(
+        html,
         r#"<section class="results performance-models" aria-labelledby="performance-models-title">
-        <header class="results-header"><h2 id="performance-models-title" data-i18n>Model percentiles</h2></header>
+        <header class="results-header"><span class="mobile-only">{}</span><h2 id="performance-models-title" data-i18n>Model percentiles</h2></header>
         <div class="table-scroll" role="region" aria-labelledby="performance-models-title" tabindex="0">
-        <table class="insight-table performance-table" aria-labelledby="performance-models-title">
+        <table class="insight-table performance-table" role="table" aria-labelledby="performance-models-title">
           <colgroup span="1"></colgroup><colgroup span="5"></colgroup><colgroup span="5"></colgroup>
           <thead><tr><th rowspan="2" scope="col" data-i18n>Model</th>
-          <th colspan="5" scope="colgroup" data-i18n data-i18n-attrs="title" title="Output tokens per second after the first token">TPS</th>
-          <th colspan="5" scope="colgroup" data-i18n data-i18n-attrs="title" title="Time to first token in milliseconds">TTFT (ms)</th></tr><tr>"#,
-    );
+          <th class="tps-heading" colspan="5" scope="colgroup" data-i18n-attrs="title" title="Output tokens per second after the first token">{}<span data-i18n>TPS</span></th>
+          <th class="ttft-heading" colspan="5" scope="colgroup" data-i18n-attrs="title" title="Time to first token in milliseconds">{}<span data-i18n>TTFT (ms)</span></th></tr><tr>"#,
+        page::icon("chart"),
+        page::icon("bolt"),
+        page::icon("clock")
+    )?;
     for percentile in [50, 75, 90, 95, 99].into_iter().cycle().take(10) {
         write!(html, r#"<th class="number" scope="col">P{percentile}</th>"#)?;
     }
@@ -112,8 +134,9 @@ fn model_table(html: &mut String, report: &Report) -> core::fmt::Result {
         };
         write!(
             html,
-            r#"<tr><th scope="row"><button class="performance-model" type="button" data-perf-model="{index}" aria-haspopup="dialog" aria-controls="performance-dialog"{marker}>{}</button></th>"#,
-            page::escape(name)
+            r#"<tr data-i18n-attrs="data-tps-label data-ttft-label" data-tps-label="TPS" data-ttft-label="TTFT (ms)"><th scope="row"><button class="performance-model" type="button" data-perf-model="{index}" aria-haspopup="dialog" aria-controls="performance-dialog"><span{marker}>{}</span><span class="mobile-only row-chevron">{}</span></button></th>"#,
+            page::escape(name),
+            page::icon("right")
         )?;
         for value in model.tps {
             write!(html, r#"<td class="number">{}</td>"#, format_tps(value))?;

@@ -15,10 +15,10 @@ pub(super) fn render(html: &mut String, accounts: &[QuotaAccount], now: DateTime
     for account in accounts {
         let n = account.number;
         write!(html, r#"<section class="qr-account" aria-labelledby="qr-account-{n}">
-            <h2 class="qr-account-name" id="qr-account-{n}">{}</h2>
+            <h2 class="qr-account-name" id="qr-account-{n}">{}{}</h2>
             <div class="qr-panels"><section class="results qr-windows" aria-labelledby="qr-windows-{n}">
-            <header class="results-header"><h3 id="qr-windows-{n}" data-i18n>Quota windows</h3></header>"#,
-            phrase("Account {n}", "n", &n.to_string())).unwrap();
+            <header class="results-header">{}<h3 id="qr-windows-{n}" data-i18n>Quota windows</h3></header>"#,
+            icon("person"), phrase("Account {n}", "n", &n.to_string()), icon("gauge")).unwrap();
         if account.windows.is_empty() {
             html.push_str(r#"<p class="qr-empty" data-i18n>Quota unavailable.</p>"#);
         }
@@ -30,17 +30,19 @@ pub(super) fn render(html: &mut String, accounts: &[QuotaAccount], now: DateTime
         html.push_str("</div></section>");
     }
     html.push_str("</div>");
-    html.push_str(r#"<dialog id="quota-confirm" class="qr-dialog" aria-labelledby="qr-dialog-title" aria-describedby="qr-dialog-description">
-        <h2 id="qr-dialog-title" data-i18n>Redeem reset credit?</h2>
-        <p id="qr-dialog-description" data-i18n>This will consume one reset credit for the selected account.</p>
-        <dl class="qr-credit-details">
-          <div><dt data-i18n>Account</dt><dd id="quota-confirm-account"></dd></div>
-          <div><dt data-i18n>Reset credit</dt><dd id="quota-confirm-credit"></dd></div>
-          <div><dt data-i18n>Expires</dt><dd id="quota-confirm-expires"></dd></div>
-        </dl><p id="quota-confirm-status" role="status"></p><div class="qr-dialog-actions">
+    write!(html, r#"<dialog id="quota-confirm" class="qr-dialog" aria-labelledby="qr-dialog-title" aria-describedby="qr-dialog-description">
+        <div class="qr-dialog-body">
+          <header><h2 id="qr-dialog-title" data-i18n>Redeem reset credit?</h2>
+          <button type="button" class="icon-button" id="quota-confirm-close" aria-label="Close" data-i18n-attrs="aria-label">{}</button></header>
+          <p class="qr-dialog-credit"><span id="quota-confirm-account"></span> · <strong id="quota-confirm-credit"></strong></p>
+          <p class="qr-dialog-expires"><span data-i18n>Expires</span> <span id="quota-confirm-expires"></span></p>
+          <dl id="quota-confirm-remaining" class="qr-confirm-remaining"></dl>
+          <p id="qr-dialog-description">{}<span data-i18n>This will use one reset credit.</span></p>
+          <p id="quota-confirm-status" role="status"></p>
+        </div><div class="qr-dialog-actions">
         <button type="button" class="btn" id="quota-confirm-cancel" autofocus data-i18n>Cancel</button>
-        <button type="button" class="btn primary" id="quota-confirm-redeem" data-i18n>Confirm redemption</button>
-        </div></dialog>"#);
+        <button type="button" class="btn primary" id="quota-confirm-redeem" data-i18n>Redeem</button>
+        </div></dialog>"#, icon("close"), icon("info")).unwrap();
 }
 
 fn render_window(html: &mut String, window: &QuotaWindow, now: DateTime<Local>) {
@@ -56,7 +58,12 @@ fn render_window(html: &mut String, window: &QuotaWindow, now: DateTime<Local>) 
     } else {
         ""
     };
-    write!(html, r#"<article class="qr-window"><header class="qr-window-header"><div>
+    let codex = if window.source == "Codex" {
+        " data-codex"
+    } else {
+        ""
+    };
+    write!(html, r#"<article class="qr-window"{codex}><header class="qr-window-header"><div>
           <h4{source_i18n}>{}</h4><span class="qr-period"{period_i18n}>{}</span></div>
           <div class="qr-balance"><span data-i18n>Remaining</span><strong>{}</strong></div></header>"#,
           escape(&window.source), escape(period), percent(window.remaining)).unwrap();
@@ -80,8 +87,8 @@ fn render_window(html: &mut String, window: &QuotaWindow, now: DateTime<Local>) 
             html.push_str(r#"<p class="qr-empty" data-i18n>Weekly timeline unavailable.</p>"#);
         }
     }
-    write!(html, r#"<div class="qr-reset-at"><span data-i18n>Next reset (proxy time)</span>{}</div></article>"#,
-           full_time(window.resets_at)).unwrap();
+    write!(html, r#"<div class="qr-reset-at"><span>{}<span data-i18n>Next reset</span></span>{}</div></article>"#,
+           icon("quota-reset"), full_time(window.resets_at)).unwrap();
 }
 
 fn percent(value: Option<f64>) -> String {
@@ -153,7 +160,12 @@ fn weekly_timeline(
             };
             phrase(template, "n", &format!("{:.2}", difference.abs()))
         };
-        write!(html, r#"<p class="qr-pace">{note}</p>"#).unwrap();
+        let pace = if difference > 0.005 {
+            "above"
+        } else {
+            "on-or-below"
+        };
+        write!(html, r#"<p class="qr-pace {pace}">{note}</p>"#).unwrap();
     }
     html.push_str("</div>");
 }
@@ -165,7 +177,7 @@ fn render_credits(
     now: DateTime<Local>,
 ) {
     write!(html, r#"<section class="results qr-credits" aria-labelledby="qr-credits-{n}"><header class="results-header">
-        <h3 id="qr-credits-{n}" data-i18n>Reset credits</h3>"#).unwrap();
+        {}<h3 id="qr-credits-{n}" data-i18n>Reset credits</h3>"#, icon("ticket")).unwrap();
     if let Some(inventory) = inventory {
         write!(
             html,
@@ -179,8 +191,15 @@ fn render_credits(
         if inventory.count == 0 {
             html.push_str(r#"<p class="qr-empty" data-i18n>No reset credits available.</p>"#);
         }
-        for credit in &inventory.credits {
-            render_credit(html, n, credit, now);
+        if !inventory.credits.is_empty() {
+            write!(html, r#"<div class="table-scroll" role="region" aria-labelledby="qr-credits-{n}" tabindex="0">
+                <table class="qr-credit-table" role="table"><thead><tr><th scope="col" data-i18n>Reset type</th>
+                <th scope="col" data-i18n>Granted</th><th scope="col" data-i18n>Expires</th>
+                <th scope="col"><span class="sr-only" data-i18n>Redeem</span></th></tr></thead><tbody>"#).unwrap();
+            for credit in &inventory.credits {
+                render_credit(html, n, credit, now);
+            }
+            html.push_str("</tbody></table></div>");
         }
         if inventory.count > inventory.credits.len() {
             html.push_str(
@@ -207,9 +226,8 @@ fn render_credit(html: &mut String, n: usize, credit: &ResetCredit, now: DateTim
     } else {
         &title
     };
-    write!(html, r#"<article class="qr-credit"><div class="qr-credit-title"><span class="qr-credit-icon">{}</span><h4>{heading}</h4></div>
-        <dl class="qr-credit-details"><div><dt data-i18n>Granted</dt><dd>{}</dd></div>
-        <div><dt data-i18n>Expires</dt><dd>{}</dd></div></dl>"#, icon("calendar"),full_time(credit.granted_at),full_time(credit.expires_at)).unwrap();
+    write!(html, r#"<tr><th scope="row"><span class="qr-credit-title"><span class="row-icon">{}</span>{heading}</span></th>
+        <td data-i18n-attrs="data-label" data-label="Granted">{}</td><td data-i18n-attrs="data-label" data-label="Expires">{}</td><td>"#, icon("quota-reset"), full_time(credit.granted_at), full_time(credit.expires_at)).unwrap();
     if let Some(ticket) = &credit.ticket {
         let expires = credit.expires_at.map_or_else(
             || "—".to_string(),
@@ -230,7 +248,7 @@ fn render_credit(html: &mut String, n: usize, credit: &ResetCredit, now: DateTim
         )
         .unwrap();
     }
-    html.push_str("</article>");
+    html.push_str("</td></tr>");
 }
 
 #[cfg(test)]

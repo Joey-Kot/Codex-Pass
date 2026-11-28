@@ -7,6 +7,7 @@
   const feedback = document.getElementById("quota-feedback");
   const status = document.getElementById("quota-confirm-status");
   const cancel = document.getElementById("quota-confirm-cancel");
+  const close = document.getElementById("quota-confirm-close");
   const confirm = document.getElementById("quota-confirm-redeem");
   const actions = "button.qr-redeem[data-ticket]";
   const messages = new Map([
@@ -46,11 +47,25 @@
     document.getElementById("quota-confirm-account").textContent = t("Account {n}", { n: button.dataset.account });
     document.getElementById("quota-confirm-credit").textContent = button.dataset.title || t("Reset credit");
     document.getElementById("quota-confirm-expires").textContent = button.dataset.expires;
+    const remaining = document.getElementById("quota-confirm-remaining");
+    const windows = [...button.closest(".qr-account").querySelectorAll(".qr-window[data-codex]")];
+    remaining.replaceChildren();
+    for (const quota of windows.length ? windows : [null]) {
+      const row = document.createElement("div");
+      const label = document.createElement("dt");
+      const value = document.createElement("dd");
+      const period = quota?.querySelector(".qr-period").textContent;
+      label.textContent = t("Current remaining quota") + (windows.length > 1 ? " · " + period : "");
+      value.textContent = quota?.querySelector(".qr-balance strong").textContent ?? "—";
+      row.append(label, value);
+      remaining.append(row);
+    }
     status.textContent = "";
     dialog.showModal();
     cancel.focus();
   });
   cancel.addEventListener("click", () => dialog.close());
+  close.addEventListener("click", () => dialog.close());
   dialog.addEventListener("cancel", event => { if (busy) event.preventDefault(); });
   dialog.addEventListener("close", () => { selected = null; });
 
@@ -61,6 +76,7 @@
     selected.disabled = true;
     confirm.disabled = true;
     cancel.disabled = true;
+    close.disabled = true;
     status.textContent = t("Redeeming reset credit…");
     let message = uncertain;
     try {
@@ -90,6 +106,7 @@
       data.removeAttribute("aria-busy");
       cancel.disabled = false;
       confirm.disabled = false;
+      close.disabled = false;
       busy = false;
     }
   });

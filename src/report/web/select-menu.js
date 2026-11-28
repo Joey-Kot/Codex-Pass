@@ -46,7 +46,7 @@ const { enhanceSelects, syncSelect, closeSelectMenu, selectMenuBelongsTo } = (()
 
   function position() {
     if (!open) return;
-    const { trigger, menu } = open;
+    const { select, trigger, menu } = open;
     const rect = trigger.getBoundingClientRect();
     const viewport = window.visualViewport;
     const left = viewport?.offsetLeft ?? 0;
@@ -57,10 +57,11 @@ const { enhanceSelects, syncSelect, closeSelectMenu, selectMenuBelongsTo } = (()
       closeSelectMenu();
       return;
     }
-    const margin = 6;
+    const wideFilter = mobileDashboard.matches && !!select.closest(".filters");
+    const margin = wideFilter ? 16 : 6;
     const availableWidth = Math.max(1, width - 2 * margin);
     menu.style.minWidth = Math.min(rect.width, availableWidth) + "px";
-    menu.style.width = "max-content";
+    menu.style.width = wideFilter ? availableWidth + "px" : "max-content";
     menu.style.maxWidth = Math.min(availableWidth, Math.max(360, rect.width)) + "px";
     menu.style.maxHeight = "";
     const desired = menu.offsetHeight;
@@ -117,6 +118,7 @@ const { enhanceSelects, syncSelect, closeSelectMenu, selectMenuBelongsTo } = (()
     if (select.matches(":disabled")) return;
     const menu = document.createElement("div");
     menu.className = "select-menu";
+    if (select.id === "time") menu.classList.add("time-menu");
     menu.id = trigger.id + "-listbox";
     menu.setAttribute("role", "listbox");
     if (select.multiple) menu.setAttribute("aria-multiselectable", "true");
@@ -131,6 +133,12 @@ const { enhanceSelects, syncSelect, closeSelectMenu, selectMenuBelongsTo } = (()
       item.setAttribute("role", "option");
       item.setAttribute("aria-selected", String(option.selected));
       item.textContent = option.label;
+      if (select.id === "time" && option.value === "custom") {
+        item.dataset.custom = "";
+        const icon = select.parentElement.querySelector(".icon").cloneNode(true);
+        icon.classList.add("select-custom-icon", "mobile-only");
+        item.append(icon);
+      }
       if (option.lang) item.lang = option.lang;
       item.hidden = Boolean(option.closest("[hidden]:not(select)"));
       if (option.matches(":disabled")) item.setAttribute("aria-disabled", "true");

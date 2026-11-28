@@ -3,30 +3,42 @@ use crate::report::{Prices, cache_hit, format, price::PriceTotal, request_time};
 use percent_encoding::{NON_ALPHANUMERIC, utf8_percent_encode};
 use std::fmt::Write;
 
-const NAV: [(&str, &str, &str, &str); 8] = [
-    ("overview", "Overview", "/overview", "home"),
-    ("usage", "Usage", "/usage", "chart"),
-    ("logs", "Request logs", "/", "layers"),
-    ("endpoints", "Endpoints", "/endpoints", "endpoint"),
-    ("models", "Models", "/models", "box"),
-    ("outcomes", "Outcomes", "/outcomes", "activity"),
-    ("performance", "Performance", "/performance", "gauge"),
-    ("quota-reset", "Quota Reset", "/quota-reset", "quota-reset"),
+const NAV: [(&str, &str, &str, &str, bool); 8] = [
+    ("overview", "Overview", "/overview", "home", false),
+    ("usage", "Usage", "/usage", "chart", true),
+    ("logs", "Request logs", "/", "list", true),
+    ("endpoints", "Endpoints", "/endpoints", "endpoint", true),
+    ("models", "Models", "/models", "box", true),
+    ("outcomes", "Outcomes", "/outcomes", "activity", true),
+    ("performance", "Performance", "/performance", "gauge", true),
+    (
+        "quota-reset",
+        "Quota Reset",
+        "/quota-reset",
+        "quota-reset",
+        false,
+    ),
 ];
 
 pub(super) fn header(view: &str) -> String {
     let mut navigation = String::new();
     let mut title = "Request logs";
-    for (key, label, href, symbol) in NAV {
-        let current = if key == view {
+    for (key, label, href, symbol, has_time_filter) in NAV {
+        let (current, current_icon) = if key == view {
             title = label;
-            r#" aria-current="page""#
+            (r#" aria-current="page""#, icon("check"))
+        } else {
+            ("", String::new())
+        };
+        let time_filter = if has_time_filter {
+            " data-time-filter"
         } else {
             ""
         };
         write!(
             navigation,
-            r#"<a class="nav-link" href="{href}"{current}>{}<span data-i18n>{label}</span></a>"#,
+            r#"<a class="nav-link" href="{href}"{current}{time_filter}><span class="nav-symbol">{}</span>
+              <span data-i18n>{label}</span><span class="nav-current">{current_icon}</span></a>"#,
             icon(symbol)
         )
         .unwrap();
@@ -41,6 +53,8 @@ pub(super) fn header(view: &str) -> String {
         chevron_icon = icon("chevron-down"),
         moon_icon = icon("moon"),
         sun_icon = icon("sun"),
+        menu_icon = icon("menu"),
+        close_icon = icon("close"),
     )
 }
 
@@ -50,13 +64,13 @@ pub(super) enum FilterView<'a> {
 }
 
 pub(super) fn form(html: &mut String, search: &Search, models: &[String], view: FilterView<'_>) {
-    let (action, label) = match view {
-        FilterView::Logs => ("/", "Request filters"),
-        FilterView::Usage(_) => ("/usage", "Usage filters"),
+    let (action, label, class) = match view {
+        FilterView::Logs => ("/", "Request filters", "log-filters"),
+        FilterView::Usage(_) => ("/usage", "Usage filters", "usage-filters"),
     };
     write!(
         html,
-        r#"<form data-i18n-attrs="aria-label" class="filters" aria-label="{label}" action="{action}" method="get">"#
+        r#"<form data-i18n-attrs="aria-label" class="filters {class}" aria-label="{label}" action="{action}" method="get">"#
     )
     .unwrap();
     hidden_inputs(
@@ -80,8 +94,7 @@ pub(super) fn form(html: &mut String, search: &Search, models: &[String], view: 
     let model_word = if model_count == 1 { "model" } else { "models" };
     write!(
         html,
-        r#"<div class="field"><div class="field-heading"><label data-i18n for="model">Models</label>
-        <small id="model-count">{model_count}<span class="sr-only" data-i18n> {model_word} in the request history</span></small></div>"#
+        r#"<div class="field model-field"><label class="sr-only" data-i18n for="model">Models</label>"#
     )
     .unwrap();
     select_start(
@@ -98,9 +111,9 @@ pub(super) fn form(html: &mut String, search: &Search, models: &[String], view: 
         Some("(unknown)"),
     );
     select_end(html);
-    html.push_str("</div>");
+    write!(html, r#"<small id="model-count">{model_count}<span class="sr-only" data-i18n> {model_word} in the request history</span></small></div>"#).unwrap();
     if let FilterView::Usage(endpoints) = view {
-        html.push_str(r#"<div class="field"><label data-i18n for="endpoint">Endpoint</label>"#);
+        html.push_str(r#"<div class="field"><label class="sr-only" data-i18n for="endpoint">Endpoint</label>"#);
         select_start(html, "endpoint", "endpoint", "");
         named_options(
             html,
@@ -112,7 +125,9 @@ pub(super) fn form(html: &mut String, search: &Search, models: &[String], view: 
         select_end(html);
         html.push_str("</div>");
     }
-    html.push_str(r#"<div class="field"><label data-i18n for="outcome">Outcome</label>"#);
+    html.push_str(
+        r#"<div class="field"><label class="sr-only" data-i18n for="outcome">Outcome</label>"#,
+    );
     select_start(html, "outcome", "activity", "");
     option(html, "", Some("Any outcome"), search.outcome.is_empty());
     for (value, label) in OUTCOMES {
@@ -121,7 +136,6 @@ pub(super) fn form(html: &mut String, search: &Search, models: &[String], view: 
     select_end(html);
     html.push_str("</div>");
     filter_actions(html, action);
-    custom_dates(html, search);
     if matches!(view, FilterView::Logs) && !search.endpoint.is_empty() {
         write!(
             html,
@@ -151,20 +165,20 @@ pub(super) fn time_form(html: &mut String, search: &Search, action: &str) {
     )
     .unwrap();
     time_select(html, search);
-    custom_dates(html, search);
     filter_actions(html, action);
     html.push_str("</form>");
 }
 
 fn time_select(html: &mut String, search: &Search) {
     html.push_str(
-        r#"<div class="field"><div class="field-heading"><label data-i18n for="time">Time range</label>
-        <small data-i18n id="time-zone">Proxy local time</small></div>"#,
+        r#"<div class="field time-field"><label class="sr-only" data-i18n for="time">Time range</label>
+        <small class="sr-only" data-i18n id="time-zone">Proxy local time</small>"#,
     );
     select_start(html, "time", "calendar", r#"aria-describedby="time-zone""#);
     for (value, label) in [
         ("", "All time"),
-        ("1h", "Last hour"),
+        ("1h", "Last 1 hour"),
+        ("6h", "Last 6 hours"),
         ("24h", "Last 24 hours"),
         ("7d", "Last 7 days"),
         ("30d", "Last 30 days"),
@@ -178,11 +192,15 @@ fn time_select(html: &mut String, search: &Search) {
         );
     }
     select_end(html);
+    write!(html, r#"<button type="button" class="range-trigger" id="range-trigger" aria-haspopup="dialog"
+        aria-expanded="false" aria-describedby="time-zone" hidden>{}<span data-range-value></span></button>"#,
+        icon("calendar")).unwrap();
+    custom_dates(html, search);
     html.push_str("</div>");
 }
 
 fn filter_actions(html: &mut String, action: &str) {
-    write!(html, r#"<div class="filter-actions"><button data-i18n type="submit" class="btn primary">{}Apply filters</button>
+    write!(html, r#"<div class="filter-actions"><button type="submit" class="btn primary">{}<span data-i18n>Apply filters</span></button>
         <a data-i18n class="btn reset" href="{action}">Reset</a></div>"#, icon("filter")).unwrap();
 }
 
@@ -193,23 +211,24 @@ fn custom_dates(html: &mut String, search: &Search) {
         chrono::Local::now().date_naive()
     )
     .unwrap();
-    for (name, label, button_label, value) in [
-        ("from", "From", "Choose start date and time", &search.from),
-        ("to", "To", "Choose end date and time", &search.to),
-    ] {
+    for (name, label, value) in [("from", "From", &search.from), ("to", "To", &search.to)] {
         write!(
             html,
             r#"<div class="datetime-field">
               <label data-i18n for="date-{name}">{label}</label>
               <div class="datetime-control">
                 <input id="date-{name}" type="text" name="{name}" value="{}" placeholder="YYYY-MM-DD HH:MM:SS" autocomplete="off" spellcheck="false">
-                <button data-i18n-attrs="aria-label" type="button" class="datetime-trigger" aria-label="{button_label}" aria-haspopup="dialog" aria-expanded="false" hidden>{}</button>
               </div>
             </div>"#,
             escape(value),
-            icon("calendar"),
         ).unwrap();
     }
+    write!(
+        html,
+        r#"<template id="picker-clock">{}</template>"#,
+        icon("clock")
+    )
+    .unwrap();
     html.push_str("</div>");
 }
 
@@ -280,6 +299,18 @@ pub(super) fn error(html: &mut String, message: &str) {
     html.push_str("</p>");
 }
 
+pub(super) fn grouped_requests_chart(html: &mut String, series: &str) {
+    write!(html, r#"<section class="results chart-card grouped-chart" id="grouped-chart" aria-labelledby="grouped-chart-heading" data-series="{}">
+        <header class="results-header"><h2 data-i18n id="grouped-chart-heading">Requests over time</h2>
+          <span class="chart-scale"><span data-i18n>Interval</span> · <strong class="chart-interval"></strong></span></header>
+        <fieldset class="chart-toggles" hidden><legend data-i18n class="chart-sr-only">Visible request lines</legend></fieldset>
+        <p data-i18n id="grouped-chart-instructions" class="chart-sr-only">Use the left and right arrow keys to inspect individual values.</p>
+        <div class="chart-body"><canvas role="img" tabindex="0" aria-labelledby="grouped-chart-heading" aria-describedby="grouped-chart-instructions"></canvas>
+          <p class="chart-empty empty-state" data-i18n hidden>No requests match this time range.</p></div>
+      </section><noscript><p class="message" data-i18n>Enable JavaScript to view the chart.</p></noscript>
+      <script defer src="/grouped-chart.js"></script>"#, escape(series)).unwrap();
+}
+
 pub(super) fn usage_chart(html: &mut String, series: &str) {
     write!(
         html,
@@ -314,7 +345,7 @@ pub(super) fn usage_chart(html: &mut String, series: &str) {
             html,
             r#"<article class="results chart-card" data-line-chart="{key}" aria-labelledby="{key}-heading">
             <header class="results-header"><h2 data-i18n id="{key}-heading">{title}</h2>
-            <span class="chart-scale"><span data-i18n>Interval</span> <strong class="chart-interval"></strong></span></header>"#,
+            <span class="chart-scale"><span data-i18n>Interval</span> · <strong class="chart-interval"></strong></span></header>"#,
         ).unwrap();
         if !description.is_empty() {
             write!(
@@ -353,84 +384,181 @@ pub(super) fn usage_count_labels(value: Option<i128>) -> (String, String) {
 }
 
 pub(super) fn summary_metrics(html: &mut String, summary: &Summary, settings: &OverviewSettings) {
-    html.push_str(r#"<section data-i18n-attrs="aria-label" class="metrics summary-metrics" aria-label="Request statistics">"#);
     let usage = &summary.usage;
-    let requests = [
-        ("Total", Some(usage.requests as i128)),
-        ("Succeeded", Some(summary.succeeded.into())),
-        ("Failed", Some(summary.failed.into())),
-        ("Canceled", Some(summary.canceled.into())),
+    let unfinished = usage.requests as u64 - summary.succeeded - summary.failed - summary.canceled;
+    let outcomes = [
+        ("success", "Succeeded", summary.succeeded),
+        ("failure", "Failed", summary.failed),
+        ("canceled", "Canceled", summary.canceled),
+        ("in_progress", "Unfinished", unfinished),
     ];
-    let input = [("Input", usage.tokens[0]), ("Cached", usage.tokens[1])];
-    let output = [("Output", usage.tokens[3]), ("Reasoning", usage.tokens[4])];
-    for (class, symbol, label, rows) in [
-        ("requests", "layers", "Requests", requests.as_slice()),
-        ("input", "arrow-down", "Input tokens", input.as_slice()),
-        ("output", "arrow-up", "Output tokens", output.as_slice()),
-    ] {
-        summary_heading(html, class, symbol, label);
-        html.push_str(r#"<dl class="summary-rows">"#);
-        for &(label, value) in rows {
-            let (short, exact) = usage_count_labels(value);
-            write!(html, r#"<div><dt data-i18n>{label}</dt><dd><strong data-i18n-attrs="title aria-label" title="{exact}" aria-label="{exact}">{short}</strong></dd></div>"#).unwrap();
+    html.push_str(r#"<section data-i18n-attrs="aria-label" class="metrics summary-metrics" aria-label="Request statistics">
+        <article class="summary-activity"><h2 data-i18n>Request activity</h2>
+        <div class="activity-content"><div class="activity-ring">
+          <svg viewBox="0 0 128 128" aria-hidden="true">
+            <circle class="ring-track" cx="64" cy="64" r="56"/>"#);
+    let mut offset = 0.0;
+    for (class, _, count) in outcomes {
+        if count > 0 {
+            let share = count as f64 * 100.0 / usage.requests as f64;
+            write!(html, r#"<circle class="{class}" cx="64" cy="64" r="56" pathLength="100" stroke-dasharray="{share} 100" stroke-dashoffset="-{offset}"/>"#).unwrap();
+            offset += share;
         }
-        html.push_str("</dl></article>");
     }
-    summary_heading(html, "amount", "coins", "Amount");
-    let (amount, note) = price_display(Some(&summary.amount), settings.prices.as_deref());
     write!(
         html,
-        r#"<strong class="metric-value">{}</strong>"#,
-        escape(&amount)
+        r#"</svg><div class="activity-total">{}<span data-i18n>Requests</span></div></div>
+        <dl class="activity-legend">"#,
+        summary_value(Some(usage.requests as i128))
     )
     .unwrap();
-    if !note.is_empty() {
-        write!(html, r#"<small class="metric-note">{note}</small>"#).unwrap();
+    for (class, label, count) in outcomes {
+        if class != "in_progress" || count > 0 {
+            write!(
+                html,
+                r#"<div class="{class}"><dt data-i18n>{label}</dt><dd>{}</dd></div>"#,
+                summary_value(Some(count.into()))
+            )
+            .unwrap();
+        }
     }
-    html.push_str("</article>");
-    summary_heading(html, "rate", "pie", "Success rate");
     let rate = format::success_rate(summary.succeeded, summary.failed);
     write!(
         html,
-        r#"<strong class="metric-value">{rate}</strong></article></section>"#
+        r#"</dl><div class="activity-rate"><div>{}<span data-i18n>Success rate</span></div>
+        <strong>{rate}</strong></div></div></article>
+        <article class="summary-tokens"><h2 data-i18n>Token usage</h2>"#,
+        icon("check")
     )
     .unwrap();
+    for (class, label, main, detail_label, detail, symbol) in [
+        (
+            "input",
+            "Input tokens",
+            usage.tokens[0],
+            "Cached",
+            usage.tokens[1],
+            "layers",
+        ),
+        (
+            "output",
+            "Output tokens",
+            usage.tokens[3],
+            "Reasoning",
+            usage.tokens[4],
+            "brain",
+        ),
+    ] {
+        write!(html, r#"<div class="token-stat {class}"><div class="token-total"><span data-i18n>{label}</span>{}</div>"#,
+            summary_value(main)).unwrap();
+        let share = detail.zip(main).and_then(|(part, total)| {
+            (total > 0 && (0..=total).contains(&part)).then(|| part as f64 * 100.0 / total as f64)
+        });
+        meter(html, share);
+        write!(
+            html,
+            r#"<div class="token-detail">{}<span data-i18n>{detail_label}</span>{}</div></div>"#,
+            icon(symbol),
+            summary_value(detail)
+        )
+        .unwrap();
+    }
+    html.push_str(r#"</article><article class="summary-amount"><h2 data-i18n>Amount</h2>"#);
+    price_display(
+        html,
+        Some(&summary.amount),
+        settings.prices.as_deref(),
+        true,
+    );
+    html.push_str("</article></section>");
 }
 
-fn summary_heading(html: &mut String, class: &str, symbol: &str, label: &str) {
-    write!(
-        html,
-        r#"<article class="metric summary-card {class}"><h2 class="summary-heading"><span class="metric-icon">{}</span><span data-i18n class="metric-label">{label}</span></h2>"#,
-        icon(symbol)
-    ).unwrap();
+fn summary_value(value: Option<i128>) -> String {
+    let (short, exact) = usage_count_labels(value);
+    format!(
+        r#"<strong data-i18n-attrs="title aria-label" title="{exact}" aria-label="{exact}">{short}</strong>"#
+    )
+}
+
+pub(super) fn meter(html: &mut String, value: Option<f64>) {
+    if let Some(value) = value {
+        write!(
+            html,
+            r#"<meter class="meter" max="100" value="{value}" aria-hidden="true"></meter>"#
+        )
+        .unwrap();
+    } else {
+        html.push_str(r#"<span class="meter" aria-hidden="true"></span>"#);
+    }
 }
 
 pub(super) fn price_display(
+    html: &mut String,
     total: Option<&PriceTotal>,
     prices: Option<&Prices>,
-) -> (String, String) {
+    show_partial: bool,
+) {
     let Some((total, prices)) = total.zip(prices) else {
         let message = if prices.is_none() {
             "Check the configured price table."
         } else {
             "SQLite usage unavailable."
         };
-        return ("—".into(), format!("<span data-i18n>{message}</span>"));
+        write!(html, r#"<strong class="price-value">—</strong><small class="price-note" data-i18n>{message}</small>"#).unwrap();
+        return;
     };
-    let note = if total.missing == 0 {
-        String::new()
+    let currency = escape(&prices.currency);
+    if let Some(display) = total.amount_display(prices) {
+        let amount = display
+            .strip_prefix(&prices.currency)
+            .unwrap_or(&display)
+            .trim_start();
+        let symbol = if prices.currency == "USD" { "$" } else { "" };
+        write!(
+            html,
+            r#"<strong class="price-value" title="{}">{symbol}{}</strong>"#,
+            escape(&display),
+            escape(amount)
+        )
+        .unwrap();
     } else {
-        let template = if total.missing == 1 {
-            "Partial · {n} unpriced request"
-        } else {
-            "Partial · {n} unpriced requests"
+        html.push_str(r#"<strong class="price-value">—</strong>"#);
+    }
+    write!(html, r#"<span class="price-currency">{currency}"#).unwrap();
+    if show_partial && total.missing > 0 {
+        html.push_str(r#" · <span data-i18n>Partial amount</span>"#);
+    }
+    html.push_str("</span>");
+    if total.missing > 0 {
+        let template = match (show_partial, total.missing) {
+            (true, 1) => "{n} unpriced request",
+            (true, _) => "{n} unpriced requests",
+            (false, 1) => "Partial · {n} unpriced request",
+            (false, _) => "Partial · {n} unpriced requests",
         };
-        phrase(template, "n", &format::number(total.missing.into(), false))
+        write!(
+            html,
+            r#"<small class="price-note">{}{}</small>"#,
+            icon("info"),
+            phrase(template, "n", &format::number(total.missing.into(), false))
+        )
+        .unwrap();
+    }
+}
+
+pub(super) fn request_badge(html: &mut String, count: i128) {
+    let noun = if count == 1 {
+        "{n} request"
+    } else {
+        "{n} requests"
     };
-    (
-        total.amount_display(prices).unwrap_or_else(|| "—".into()),
-        note,
+    write!(
+        html,
+        r#"<span class="request-badge">{}{}</span>"#,
+        icon("list"),
+        phrase(noun, "n", &format::number(count, false))
     )
+    .unwrap();
 }
 
 pub(super) fn results(
@@ -447,31 +575,13 @@ pub(super) fn results(
         as_of: Some(page.as_of),
         ..search.clone()
     };
-    let total = format::number(page.summary.usage.requests as i128, false);
-    let noun = if page.summary.usage.requests == 1 {
-        "request"
-    } else {
-        "requests"
-    };
-    write!(
-        html,
-        r#"<section data-i18n-attrs="aria-label" class="results" aria-label="Results">
-      <header class="results-header"><h2 data-i18n="{{n}} {noun}" data-n="{total}">{total} {noun}</h2>
-      <div class="table-tools"><form class="sort-form" action="/" method="get">"#
-    )
-    .unwrap();
-    hidden_inputs(html, &state, &["sort", "page"]);
-    select_start(
-        html,
-        "sort",
-        "sort",
-        r#"data-i18n-attrs="aria-label" aria-label="Sort requests" data-autosubmit"#,
+    html.push_str(
+        r#"<section data-i18n-attrs="aria-label" class="results log-results" aria-label="Results">
+      <header class="log-toolbar">"#,
     );
-    option(html, "newest", Some("Newest first"), state.sort == "newest");
-    option(html, "oldest", Some("Oldest first"), state.sort == "oldest");
-    select_end(html);
-    write!(html, r#"<button data-i18n class="submit-fallback" type="submit">Sort</button></form>
-      <a data-i18n-attrs="aria-label title" class="icon-button export" href="{}" download="request-logs.csv" title="Export matching requests as CSV" aria-label="Export matching requests as CSV">{}</a>
+    request_badge(html, page.summary.usage.requests as i128);
+    form(html, search, &page.models, FilterView::Logs);
+    write!(html, r#"<div class="table-tools"><a data-i18n-attrs="aria-label title" class="icon-button export" href="{}" download="request-logs.csv" title="Export matching requests as CSV" aria-label="Export matching requests as CSV">{}</a>
       <button data-i18n-attrs="aria-label title" class="icon-button copy-markdown" type="button" data-markdown-url="{}" title="Copy as Markdown" aria-label="Copy as Markdown" hidden>{}</button>
       </div></header>
       <div class="copy-status" role="status"></div>
@@ -490,9 +600,9 @@ pub(super) fn results(
         ..state.clone()
     };
     write!(html, r#"<div data-i18n-attrs="aria-label" class="table-scroll" role="region" aria-label="Request log table" tabindex="0">
-      <table data-i18n-attrs="aria-label" class="log-table" aria-label="Request logs"><thead><tr>
+      <table data-i18n-attrs="aria-label" class="log-table" role="table" aria-label="Request logs"><thead><tr>
       <th scope="col" aria-sort="{}"><a data-i18n data-i18n-attrs="aria-label" class="sort-heading" href="{}" aria-label="Sort by start time, {} first">Started{}</a></th>
-      <th data-i18n scope="col">Model</th><th data-i18n scope="col">Outcome</th><th data-i18n scope="col">Duration</th>
+      <th data-i18n scope="col">Model</th><th data-i18n scope="col" class="log-outcome-heading">Outcome</th><th data-i18n scope="col">Duration</th>
       <th data-i18n data-i18n-attrs="title" scope="col" class="number" title="Output tokens per second after the first token">TPS</th>
       <th data-i18n data-i18n-attrs="title" scope="col" class="number" title="Time to first token in milliseconds">TTFT (ms)</th>
       <th data-i18n scope="col" class="number">Input</th><th data-i18n scope="col" class="number">Cached input</th>
@@ -500,8 +610,8 @@ pub(super) fn results(
       </tr></thead><tbody>"#,
       if oldest { "ascending" } else { "descending" }, url("/", &toggled_sort), toggled_sort.sort,
       icon(if oldest { "arrow-up" } else { "arrow-down" })).unwrap();
-    for entry in &page.entries {
-        row(html, entry);
+    for (index, entry) in page.entries.iter().enumerate() {
+        row(html, entry, index);
     }
     html.push_str("</tbody></table></div>");
     if page.entries.is_empty() {
@@ -613,66 +723,93 @@ fn page_arrow(html: &mut String, search: &Search, label: &str, symbol: &str, pag
     }
 }
 
-fn row(html: &mut String, entry: &Entry) {
-    let (outcome, label) = OUTCOMES
-        .into_iter()
-        .find(|(value, _)| *value == entry.outcome)
-        .unwrap_or(("", "Unknown"));
-    let symbol = match outcome {
+pub(super) fn outcome_icon(outcome: &str) -> &'static str {
+    match outcome {
         "success" => "check",
         "failure" => "close",
         "in_progress" => "clock",
         _ => "minus",
-    };
+    }
+}
+
+fn row(html: &mut String, entry: &Entry, index: usize) {
+    let (outcome, label) = OUTCOMES
+        .into_iter()
+        .find(|(value, _)| *value == entry.outcome)
+        .unwrap_or(("", "Unknown"));
     let effort = entry.effort.as_deref().map(|level| match level {
         "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max" | "ultra" => {
             format!("<span data-i18n>{level} effort</span>")
         }
         _ => phrase("{level} effort", "level", level),
     });
-    let token_note = |value: Option<i64>, key| value.map(|n| phrase(key, "n", &count(Some(n))));
+    let token_note = |value: Option<i64>, key, symbol, class| {
+        value.map_or_else(String::new, |n| {
+            let count = count(Some(n));
+            format!(r#"<span class="log-tag {class}">{}<span aria-hidden="true">{count}</span><span class="sr-only">{}</span></span>"#,
+                icon(symbol), phrase(key, "n", &count))
+        })
+    };
     let duration = format::duration(entry.started_at, entry.finished_at);
     let duration = match duration.split_once(' ') {
-        Some((n, unit)) => phrase(&format!("{{n}} {unit}"), "n", n),
-        None => duration,
+        Some((n, unit)) => {
+            let short = if unit.starts_with("minute") {
+                "min"
+            } else {
+                "s"
+            };
+            format!(
+                r#"<span data-i18n-attrs="title aria-label" data-i18n-title="{{n}} {unit}" data-i18n-aria-label="{{n}} {unit}"
+                data-n="{n}" title="{duration}" aria-label="{duration}">{n} {short}</span>"#
+            )
+        }
+        None => "—".to_owned(),
     };
     write!(
         html,
         r#"<tr>
-          <td><span class="timestamp" data-i18n-attrs="title" data-i18n-title="Request ID {{id}}" data-id="{request_id}" title="Request ID {request_id}">{started}</span>{endpoint}</td>
-          <td><span class="model"{model_marker}>{model}</span>{effort}</td>
-          <td><span class="outcome {outcome}">{icon}<span data-i18n>{label}</span></span>{error}</td>
-          <td class="duration">{duration}</td>
-          <td class="number">{tps}</td><td class="number">{ttft}</td>
-          <td class="number">{input}</td><td class="number">{cached}{written}</td>
-          <td class="number">{output}{reasoning}</td><td class="number">{hit}</td>
+          <td class="log-start"><span class="timestamp" data-i18n-attrs="title" data-i18n-title="Request ID {{id}}" data-id="{request_id}" title="Request ID {request_id}">{started}</span><span class="log-tag log-endpoint">{endpoint_icon}{endpoint}</span></td>
+          <td class="log-model"><span class="model"{model_marker}>{model}</span>{effort}</td>
+          <td class="log-outcome"><span class="outcome-anchor"><{outcome_tag} class="outcome {outcome}"{described}>{icon}<span data-i18n>{label}</span></{outcome_tag}>{error}</span></td>
+          <td class="number duration" data-i18n-attrs="data-label" data-label="Duration">{duration}</td>
+          <td class="number log-tps" data-i18n-attrs="data-label" data-label="TPS">{tps}</td><td class="number log-ttft" data-i18n-attrs="data-label" data-label="TTFT (ms)">{ttft}</td>
+          <td class="number log-input" data-i18n-attrs="data-label" data-label="Input">{input}</td><td class="number log-cached" data-i18n-attrs="data-label" data-label="Cached input">{cached}{written}</td>
+          <td class="number log-output" data-i18n-attrs="data-label" data-label="Output">{output}{reasoning}</td><td class="number log-cache-hit" data-i18n-attrs="data-label" data-label="Cache hit">{hit}</td>
         </tr>"#,
         request_id = escape(&entry.request_id),
         started = request_time(entry.started_at).unwrap_or_else(|_| "-".into()),
-        endpoint = secondary(Some(escape(&entry.endpoint))),
+        endpoint = escape(&entry.endpoint),
+        endpoint_icon = icon("layers"),
         model_marker = if entry.model.is_none() { " data-i18n" } else { "" },
         model = escape(entry.model.as_deref().unwrap_or("(unknown)")),
-        effort = secondary(effort),
+        effort = effort.map_or_else(String::new, |effort| format!(r#"<span class="log-tag">{}</span>"#, icon("bolt") + &effort)),
         tps = performance::format_tps(entry.tps()),
-        ttft = performance::format_ttft(entry.first_token_ms.map(|ms| ms as f64)),
-        icon = icon(symbol),
+        ttft = count(entry.first_token_ms.filter(|&ms| ms >= 0)),
+        icon = icon(outcome_icon(outcome)),
+        outcome_tag = if entry.error.is_some() { "button" } else { "span" },
+        described = entry.error.as_ref().map_or_else(String::new, |_| {
+            format!(r#" type="button" aria-describedby="outcome-detail-{index}""#)
+        }),
         error = entry.error.as_ref().map_or_else(String::new, |error| {
             let error = escape(error);
-            format!(r#"<details class="secondary log-error"><summary title="{error}">{error}</summary></details>"#)
+            format!(r#"<span role="tooltip" id="outcome-detail-{index}" class="outcome-detail">{error}</span>"#)
         }),
         input = count(entry.input),
         cached = count(entry.cached),
-        written = secondary(token_note(entry.cache_write, "{n} written")),
+        written = token_note(entry.cache_write, "{n} written", "layers", "cache-write"),
         output = count(entry.output),
-        reasoning = secondary(token_note(entry.reasoning, "{n} reasoning")),
-        hit = cache_hit(entry.input, entry.cached),
+        reasoning = token_note(entry.reasoning, "{n} reasoning", "brain", "reasoning"),
+        hit = match cache_hit(entry.input, entry.cached).as_str() {
+            "-" => "—".into(),
+            value => value.to_owned(),
+        },
     )
     .unwrap();
 }
 
 fn count(value: Option<i64>) -> String {
     value.map_or_else(
-        || "-".into(),
+        || "—".into(),
         |value| format::number(i128::from(value), false),
     )
 }
@@ -682,12 +819,6 @@ pub(super) fn phrase(template: &str, parameter: &str, value: &str) -> String {
     let value = escape(value);
     let rendered = template.replace(&format!("{{{parameter}}}"), &value);
     format!(r#"<span data-i18n="{template}" data-{parameter}="{value}">{rendered}</span>"#)
-}
-
-fn secondary(content: Option<String>) -> String {
-    content.map_or_else(String::new, |html| {
-        format!(r#"<span class="secondary">{html}</span>"#)
-    })
 }
 
 fn parameters(search: &Search) -> Vec<(&'static str, String)> {
@@ -777,8 +908,11 @@ pub(super) fn icon(name: &str) -> String {
         "layers" => {
             r#"<path d="m2.4 7.4 9.6-5 9.6 5-9.6 5zM2.4 12l9.6 5 9.6-5M2.4 16.6l9.6 5 9.6-5"/>"#
         }
-        "home" => {
-            r#"<path d="m2.5 10.2 9.5-8 9.5 8M5 8.4v11a1 1 0 0 0 1 1h4v-6h4v6h4a1 1 0 0 0 1-1v-11"/>"#
+        "list" => r#"<path d="M8 5h13M8 12h13M8 19h13M3 5h.1M3 12h.1M3 19h.1"/>"#,
+        "home" => r#"<path d="m3 10 9-7 9 7M5 9v11h5v-6h4v6h5V9"/>"#,
+        "menu" => r#"<path d="M3 6h18M3 12h18M3 18h18"/>"#,
+        "table" => {
+            r#"<rect x="3" y="4" width="18" height="16" rx="1"/><path d="M3 10h18m-12-6v16m6-16v16"/>"#
         }
         "chart" => r#"<path d="M4 20v-6m5 6V8m5 12V3m5 17V10"/>"#,
         "endpoint" => {
@@ -794,8 +928,14 @@ pub(super) fn icon(name: &str) -> String {
         "coins" => {
             r#"<ellipse cx="10" cy="6" rx="7" ry="3"/><path d="M3 6v4c0 1.7 3.1 3 7 3s7-1.3 7-3V6M3 10v4c0 1.7 3.1 3 7 3m0 0v-3m0 3c0 1.7 2.5 3 5.5 3s5.5-1.3 5.5-3v-4c0-1.2-1.5-2.3-4-2.8M10 13c0 1.7 2.5 3 5.5 3s5.5-1.3 5.5-3"/>"#
         }
-        "pie" => {
-            r#"<path d="M10.5 2.5a9.5 9.5 0 1 0 11 11h-11z"/><path fill="currentColor" stroke="none" d="M13 1.5v9.5h9.5A9.5 9.5 0 0 0 13 1.5Z"/>"#
+        "info" => r#"<circle cx="12" cy="12" r="9"/><path d="M12 11v5m0-8h.01"/>"#,
+        "bolt" => r#"<path d="m13 2-8 12h6l-1 8 9-12h-6z"/>"#,
+        "brain" => {
+            r#"<path d="M12 4c-2-3-6 0-6 2-4 0-4 7-2 8-1 4 3 6 5 4 1 3 3 2 3 0V4Zm0 0c2-3 6 0 6 2 4 0 4 7 2 8 1 4-3 6-5 4-1 3-3 2-3 0M6 6v3m12-3v3M9 18v-3m6 3v-3"/>"#
+        }
+        "person" => r#"<circle cx="12" cy="7" r="4"/><path d="M4 21v-2a8 8 0 0 1 16 0v2"/>"#,
+        "ticket" => {
+            r#"<path d="M3 6h18v3a3 3 0 0 0 0 6v3H3v-3a3 3 0 0 0 0-6V6Zm12 0v1m0 4v2m0 4v1"/>"#
         }
         "calendar" => {
             r#"<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M7.5 2.5v5m9-5v5M3 10h18"/>"#
@@ -814,7 +954,6 @@ pub(super) fn icon(name: &str) -> String {
         "copy" => {
             r#"<rect x="8" y="8" width="13" height="13" rx="2"/><path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3"/>"#
         }
-        "sort" => r#"<path d="M7.5 3v17m-4-13 4-4 4 4M16.5 21V4m-4 13 4 4 4-4"/>"#,
         "arrow-up" => r#"<path d="M12 20V4m-6.5 6.5L12 4l6.5 6.5"/>"#,
         "arrow-down" => r#"<path d="M12 4v16m-6.5-6.5L12 20l6.5-6.5"/>"#,
         "chevron-down" => r#"<path d="m5.5 9 6.5 6.5L18.5 9"/>"#,

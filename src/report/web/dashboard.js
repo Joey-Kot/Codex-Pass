@@ -1,3 +1,4 @@
+const mobileDashboard = window.matchMedia("(max-width: 740px)");
 const timeRange = document.getElementById("time");
 const dates = document.getElementById("custom-dates");
 if (timeRange && dates) {
@@ -7,6 +8,8 @@ if (timeRange && dates) {
     for (const input of dates.querySelectorAll("input")) {
       input.disabled = !custom;
     }
+    document.getElementById("range-trigger").hidden = !custom;
+    timeRange.closest(".time-field").classList.toggle("is-custom", custom);
   }
   timeRange.addEventListener("change", updateDates);
   window.addEventListener("pageshow", updateDates);
@@ -57,6 +60,96 @@ restorePreferences();
 document.querySelector(".header-preferences").hidden = false;
 document.documentElement.classList.add("js");
 enhanceSelects(document);
+const navigation = document.querySelector(".site-nav");
+const currentPage = navigation.querySelector('[aria-current="page"]');
+const navToggle = document.getElementById("mobile-nav-toggle");
+const topbar = navToggle.closest(".topbar");
+const navBackdrop = topbar.querySelector(".mobile-nav-backdrop");
+
+function setNavigation(open, restoreFocus = false) {
+  if (open) closeSelectMenu();
+  topbar.classList.toggle("nav-open", open);
+  navBackdrop.hidden = !open;
+  navToggle.setAttribute("aria-expanded", String(open));
+  navToggle.setAttribute("aria-label", DashboardI18n.t(open ? "Close navigation" : "Open navigation"));
+  if (restoreFocus) navToggle.focus({ preventScroll: true });
+}
+
+navToggle.addEventListener("click", (event) => {
+  const open = navBackdrop.hidden;
+  setNavigation(open);
+  if (open && event.detail === 0) (currentPage ?? navigation.firstElementChild)?.focus();
+});
+function dismissNavigation({ target }) {
+  if (!navBackdrop.hidden && !navToggle.contains(target) && !navigation.contains(target)) setNavigation(false);
+}
+document.addEventListener("pointerdown", dismissNavigation);
+document.addEventListener("focusin", dismissNavigation);
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape" && !navBackdrop.hidden) {
+    event.preventDefault();
+    setNavigation(false, true);
+  }
+});
+navigation.addEventListener("click", (event) => {
+  if (!navBackdrop.hidden && event.target.closest("a")) setNavigation(false);
+});
+mobileDashboard.addEventListener("change", () => setNavigation(false));
+if (currentPage && !mobileDashboard.matches) {
+  const overshoot = currentPage.getBoundingClientRect().right - navigation.getBoundingClientRect().right;
+  if (overshoot > 0) navigation.scrollLeft += overshoot;
+}
+
+const activityTotal = document.querySelector(".activity-total");
+if (activityTotal) {
+  const lines = Array.from(activityTotal.children);
+  function fitActivityTotal() {
+    const { clientWidth, clientHeight } = activityTotal;
+    if (clientWidth <= 1 || !clientHeight) return;
+    for (const line of lines) line.style.removeProperty("font-size");
+    // Rounded glyph widths can still run over at the first fitted size.
+    for (let pass = 0; pass < 4; pass++) {
+      const sizes = lines.map((line) => ({
+        fontSize: parseFloat(getComputedStyle(line).fontSize),
+        widthScale: Math.min(1, (clientWidth - 1) / Math.max(1, line.scrollWidth)),
+        height: line.getBoundingClientRect().height,
+      }));
+      const textHeight = sizes.reduce((sum, { height, widthScale }) => sum + height * widthScale, 0);
+      const heightScale = Math.min(1, clientHeight / textHeight);
+      if (heightScale === 1 && sizes.every(({ widthScale }) => widthScale === 1)) break;
+      for (const [i, { fontSize, widthScale }] of sizes.entries()) {
+        const scale = widthScale * heightScale;
+        if (scale < 1) lines[i].style.fontSize = fontSize * scale + "px";
+      }
+    }
+  }
+  fitActivityTotal();
+  if (typeof ResizeObserver !== "undefined") new ResizeObserver(fitActivityTotal).observe(activityTotal);
+  window.addEventListener("resize", fitActivityTotal);
+  document.fonts?.addEventListener("loadingdone", fitActivityTotal);
+}
+
+const logs = document.querySelector(".log-table");
+if (logs) {
+  let activeOutcome = null;
+  function showOutcome(anchor) {
+    activeOutcome?.removeAttribute("data-open");
+    activeOutcome = anchor;
+    activeOutcome?.setAttribute("data-open", "");
+  }
+  logs.addEventListener("click", (event) => {
+    const trigger = event.target.closest("button.outcome");
+    if (!trigger) return;
+    const anchor = trigger.closest(".outcome-anchor");
+    showOutcome(activeOutcome === anchor ? null : anchor);
+  });
+  document.addEventListener("pointerdown", ({ target }) => {
+    if (activeOutcome && !activeOutcome.contains(target)) showOutcome(null);
+  });
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") showOutcome(null);
+  });
+}
 
 const quotaWindows = document.getElementById("quota-windows");
 if (quotaWindows) {
@@ -66,11 +159,11 @@ if (quotaWindows) {
     if (quotaWindows.getAttribute("aria-busy") === "true") return;
     quotaWindows.setAttribute("aria-busy", "true");
     message.textContent = DashboardI18n.t("Loading quota…");
-    quotaWindows.replaceChildren(message);
+    if (!message.isConnected) quotaWindows.replaceChildren(quotaWindows.firstElementChild, message);
     try {
       const response = await fetch(link.href, { mode: "same-origin", redirect: "error" });
       if (!response.ok) throw new Error("Quota request failed");
-      // This same-origin endpoint renders the same quota table for the no-script link.
+      // The fallback link also opens this same-origin fragment without JavaScript.
       quotaWindows.innerHTML = await response.text();
       DashboardI18n.translate(quotaWindows);
     } catch {

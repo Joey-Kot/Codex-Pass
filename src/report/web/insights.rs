@@ -4,7 +4,7 @@ use super::{
     performance::{format_tps, format_ttft, tokens_per_second},
     snapshot_rowid, store,
     summary::Summary,
-    trend::{Trend, Usage},
+    trend::{Trend, Usage, grouped_requests},
 };
 use crate::report::{
     Prices,
@@ -18,7 +18,6 @@ use axum::{
     http::{StatusCode, header},
     response::{IntoResponse, Response},
 };
-use percent_encoding::{NON_ALPHANUMERIC, utf8_percent_encode};
 use rusqlite::{Connection, params_from_iter};
 use std::{collections::BTreeMap, fmt::Write, path::PathBuf};
 
@@ -126,7 +125,10 @@ async fn grouped(
         time,
         move |html, db, search, criteria| {
             let logs = drill_down(db, search, criteria)?;
-            breakdown(html, db, group, criteria, logs)?;
+            let mut table = String::new();
+            let total = breakdown(&mut table, db, group, criteria, logs)?;
+            let series = grouped_requests(db, criteria, group.dimension())?;
+            grouped_results(html, search, action, total, &table, &series);
             Ok(())
         },
     )
@@ -142,9 +144,9 @@ pub(super) async fn performance(
         "performance",
         "/performance",
         time,
-        |html, db, _, criteria| {
+        |html, db, search, criteria| {
             let report = super::performance::data::analyze(db, criteria)?;
-            super::performance::view::render(html, &report)
+            super::performance::view::render(html, search, &report)
         },
     )
     .await
@@ -158,34 +160,68 @@ async fn show_timed(
     render: impl FnOnce(&mut String, &Connection, &Search, &Criteria) -> Result<()> + Send + 'static,
 ) -> Response {
     let search = Search {
-        time: time.time,
+        time: time
+            .time
+            .or_else(|| Some(if view == "outcomes" { "" } else { "24h" }.into())),
         from: time.from,
         to: time.to,
         ..Search::default()
-    }
-    .with_dashboard_default();
-    show_filtered(directory, view, search, move |html, db, search| {
-        page::time_form(html, search, action);
-        match search.criteria() {
+    };
+    show_filtered(
+        directory,
+        view,
+        search,
+        move |html, db, search| match search.criteria() {
             Ok(criteria) => {
                 render(html, db, search, &criteria)?;
                 Ok(StatusCode::OK)
             }
             Err(error) => {
+                page::time_form(html, search, action);
                 page::error(html, &format!("{error:#}"));
                 Ok(StatusCode::BAD_REQUEST)
             }
-        }
-    })
+        },
+    )
     .await
 }
 
-pub(super) async fn outcomes(State(directory): State<Option<PathBuf>>) -> Response {
-    show_filtered(directory, "outcomes", Search::default(), |html, db, _| {
-        outcomes_table(html, db)?;
-        Ok(StatusCode::OK)
-    })
+pub(super) async fn outcomes(
+    State(directory): State<Option<PathBuf>>,
+    Query(time): Query<TimeQuery>,
+) -> Response {
+    show_timed(
+        directory,
+        "outcomes",
+        "/outcomes",
+        time,
+        |html, db, search, criteria| {
+            let logs = drill_down(db, search, criteria)?;
+            let mut table = String::new();
+            let total = outcomes_table(&mut table, db, criteria, logs)?;
+            let series = grouped_requests(db, criteria, "outcome")?;
+            grouped_results(html, search, "/outcomes", total, &table, &series);
+            Ok(())
+        },
+    )
     .await
+}
+
+fn grouped_results(
+    html: &mut String,
+    search: &Search,
+    action: &str,
+    count: i64,
+    table: &str,
+    series: &str,
+) {
+    html.push_str(r#"<section class="results grouped-results"><header class="group-toolbar">"#);
+    page::request_badge(html, i128::from(count));
+    page::time_form(html, search, action);
+    html.push_str("</header>");
+    html.push_str(table);
+    html.push_str("</section>");
+    page::grouped_requests_chart(html, series);
 }
 
 async fn show_filtered(
@@ -242,11 +278,17 @@ async fn show_query(
 }
 
 fn table_start(html: &mut String, kind: &str, title: &str, first: &str, columns: &[&str]) {
+    match kind {
+        "usage" => write!(html, r#"<section class="results usage-results"><header class="results-header"><span class="mobile-only">{}</span><h2 data-i18n>{title}</h2></header>"#, page::icon("table")).unwrap(),
+        "overview-models" => write!(html, r#"<section class="results overview-models-results"><header class="results-header">{}
+            <h2 data-i18n>{title}</h2><span class="neutral-badge" data-i18n>Last 24 hours</span></header>"#,
+            page::icon("activity")).unwrap(),
+        _ => {}
+    }
     write!(
         html,
-        r#"<section class="results {kind}-results"><div class="results-header"><h2 data-i18n>{title}</h2></div>
-        <div data-i18n-attrs="aria-label" class="table-scroll" role="region" aria-label="{title}" tabindex="0">
-        <table class="insight-table {kind}-table"><thead><tr><th data-i18n scope="col">{first}</th>"#,
+        r#"<div data-i18n-attrs="aria-label" class="table-scroll" role="region" aria-label="{title}" tabindex="0">
+        <table class="insight-table {kind}-table" role="table"><thead><tr><th data-i18n scope="col">{first}</th>"#,
     )
     .unwrap();
     for column in columns {
@@ -259,9 +301,13 @@ fn table_start(html: &mut String, kind: &str, title: &str, first: &str, columns:
             }
             _ => "",
         };
+        let class = match *column {
+            "Success rate" | "Share of requests" => "bar-heading",
+            _ => "number",
+        };
         write!(
             html,
-            r#"<th data-i18n scope="col" class="number"{description}>{column}</th>"#
+            r#"<th data-i18n scope="col" class="{class}"{description}>{column}</th>"#
         )
         .unwrap();
     }
@@ -276,20 +322,42 @@ fn table_end(html: &mut String, columns: usize, empty_message: Option<&str>) {
         )
         .unwrap();
     }
-    html.push_str("</tbody></table></div></section>");
+    html.push_str("</tbody></table></div>");
 }
 
-fn cell(html: &mut String, value: impl std::fmt::Display) {
-    write!(html, r#"<td class="number">{value}</td>"#).unwrap();
+fn group_count(html: &mut String, value: i64, class: &str, label: &str) {
+    let class = if value == 0 { "zero" } else { class };
+    write!(
+        html,
+        r#"<td class="number {class}" data-i18n-attrs="data-label" data-label="{label}">{}</td>"#,
+        number(value.into(), false)
+    )
+    .unwrap();
 }
 
-fn log_link(name: &str, key: &str, value: &str) -> String {
-    let label = page::escape(name);
-    if value.is_empty() {
-        return label;
+fn bar_cell(html: &mut String, class: &str, caption: &str, label: &str, rate: Option<f64>) {
+    write!(
+        html,
+        r#"<td class="bar-cell"><div class="rate-bar {class}" data-i18n-attrs="data-label" data-label="{caption}">"#
+    )
+    .unwrap();
+    page::meter(html, rate);
+    write!(html, "<strong>{label}</strong></div></td>").unwrap();
+}
+
+fn success_bar(html: &mut String, succeeded: u64, failed: u64) {
+    let label = success_rate(succeeded, failed);
+    let rate =
+        (succeeded + failed > 0).then(|| succeeded as f64 * 100.0 / (succeeded + failed) as f64);
+    bar_cell(html, "success", "Success rate", &label, rate);
+}
+
+fn empty_time(criteria: &Criteria) -> &'static str {
+    if criteria.time_start.is_none() && criteria.time_end.is_none() {
+        "No requests recorded yet."
+    } else {
+        "No requests match this time range."
     }
-    let encoded = utf8_percent_encode(value, NON_ALPHANUMERIC);
-    format!(r#"<a data-i18n href="/?{key}={encoded}&amp;time=">{label}</a>"#)
 }
 
 fn overview_table(
@@ -323,6 +391,15 @@ enum Group {
     Endpoint,
 }
 
+impl Group {
+    fn dimension(self) -> &'static str {
+        match self {
+            Self::OverviewModel | Self::Model => "COALESCE(model, '(unknown)')",
+            Self::Endpoint => "endpoint",
+        }
+    }
+}
+
 fn drill_down(db: &Connection, search: &Search, criteria: &Criteria) -> Result<Search> {
     Ok(Search {
         page: 1,
@@ -340,14 +417,11 @@ fn breakdown(
     criteria: &Criteria,
     mut logs: Search,
 ) -> Result<i64> {
-    let (dimension, label, title) = match group {
-        Group::OverviewModel => (
-            "COALESCE(model, '(unknown)')",
-            "Model",
-            "Model success rates · last 24 hours",
-        ),
-        Group::Model => ("COALESCE(model, '(unknown)')", "Model", "Requests by model"),
-        Group::Endpoint => ("endpoint", "Endpoint", "Requests by endpoint"),
+    let dimension = group.dimension();
+    let (label, title) = match group {
+        Group::OverviewModel => ("Model", "Model success rates"),
+        Group::Model => ("Model", "Requests by model"),
+        Group::Endpoint => ("Endpoint", "Requests by endpoint"),
     };
     let sql = format!(
         "SELECT {dimension} AS category, COUNT(*) AS requests,
@@ -382,6 +456,7 @@ fn breakdown(
     table_start(html, kind, title, label, columns);
     let last_count_column = if overview { 3 } else { 5 };
     let mut total = 0;
+    let mut row_index = 0;
     while let Some(row) = rows.next()? {
         let name: Option<String> = row.get(0)?;
         let link = match name {
@@ -397,7 +472,18 @@ fn breakdown(
                     Group::Endpoint => logs.endpoint = name,
                 }
                 let url = page::url("/", &logs);
-                format!(r#"<a{marker} href="{url}">{label}</a>"#)
+                let decoration = match group {
+                    Group::Model => format!(
+                        r#"<span class="model-dot" data-color="{}" aria-hidden="true"></span>"#,
+                        row_index % 8 + 1
+                    ),
+                    Group::Endpoint => format!(
+                        r#"<span class="row-icon">{}</span>"#,
+                        page::icon("endpoint")
+                    ),
+                    Group::OverviewModel => String::new(),
+                };
+                format!(r#"{decoration}<a{marker} href="{url}">{label}</a>"#)
             }
             Some(name) => name,
             None => "<span data-i18n>Unknown</span>".to_owned(),
@@ -405,70 +491,100 @@ fn breakdown(
         write!(html, r#"<tr><th scope="row">{link}</th>"#).unwrap();
         let requests: i64 = row.get(1)?;
         total += requests;
-        let rate = success_rate(row.get(2)?, row.get(3)?);
+        let (succeeded, failed) = (row.get(2)?, row.get(3)?);
         if overview {
-            cell(html, &rate);
+            success_bar(html, succeeded, failed);
         }
-        cell(html, number(i128::from(requests), false));
-        for index in 2..=last_count_column {
-            cell(html, number(i128::from(row.get::<_, i64>(index)?), false));
+        group_count(
+            html,
+            requests,
+            if overview { "" } else { "group-total" },
+            "Requests",
+        );
+        for (index, class, label) in [
+            (2, "", "Succeeded"),
+            (3, "failure", "Failed"),
+            (4, "canceled", "Canceled"),
+            (5, "in_progress", "Unfinished"),
+        ] {
+            if index <= last_count_column {
+                group_count(html, row.get(index)?, class, label);
+            }
         }
         if !overview {
-            cell(html, rate);
+            success_bar(html, succeeded, failed);
         }
         html.push_str("</tr>");
+        row_index += 1;
     }
     table_end(
         html,
         columns.len() + 1,
-        (total == 0).then_some(
-            if criteria.time_start.is_none() && criteria.time_end.is_none() {
-                "No requests recorded yet."
-            } else {
-                "No requests match this time range."
-            },
-        ),
+        (total == 0).then(|| empty_time(criteria)),
     );
+    if overview {
+        html.push_str("</section>");
+    }
     Ok(total)
 }
 
-fn outcomes_table(html: &mut String, db: &Connection) -> Result<()> {
-    let mut statement = db.prepare(
+fn outcomes_table(
+    html: &mut String,
+    db: &Connection,
+    criteria: &Criteria,
+    mut logs: Search,
+) -> Result<i64> {
+    let sql = format!(
         "SELECT outcome, COUNT(*) AS requests, SUM(COUNT(*)) OVER (), MAX(started_at_ms)
-         FROM request_logs GROUP BY outcome ORDER BY requests DESC, outcome",
-    )?;
-    let mut rows = statement.query([])?;
+         FROM request_logs{} GROUP BY outcome ORDER BY requests DESC, outcome",
+        criteria.clause,
+    );
+    let mut statement = db.prepare(&sql)?;
+    let mut rows = statement.query(params_from_iter(&criteria.bindings))?;
     let columns = ["Requests", "Share of requests", "Most recent request"];
     table_start(html, "outcomes", "Requests by outcome", "Outcome", &columns);
-    let mut empty = true;
+    let mut total = 0;
     while let Some(row) = rows.next()? {
-        empty = false;
         let outcome: String = row.get(0)?;
-        let name = OUTCOMES
-            .iter()
-            .find(|(key, _)| *key == outcome)
-            .map_or(outcome.as_str(), |(_, label)| *label);
-        let link = log_link(name, "outcome", &outcome);
-        write!(html, r#"<tr><th scope="row">{link}</th>"#).unwrap();
+        let known = OUTCOMES.into_iter().find(|(key, _)| *key == outcome);
+        html.push_str(r#"<tr><th scope="row">"#);
+        if let Some((key, label)) = known {
+            logs.outcome.clone_from(&outcome);
+            write!(
+                html,
+                r#"<a class="outcome {key}" href="{}">{}<span data-i18n>{label}</span></a>"#,
+                page::url("/", &logs),
+                page::icon(page::outcome_icon(key))
+            )
+            .unwrap();
+        } else {
+            html.push_str(&page::escape(&outcome));
+        }
+        html.push_str("</th>");
         let requests: i64 = row.get(1)?;
-        let total: i64 = row.get(2)?;
-        cell(html, number(i128::from(requests), false));
-        cell(
+        total = row.get(2)?;
+        group_count(html, requests, "group-total", "Requests");
+        let rate = 100.0 * requests as f64 / total as f64;
+        bar_cell(
             html,
-            format_args!("{:.2}%", 100.0 * requests as f64 / total as f64),
+            known.map_or("", |(key, _)| key),
+            "Share of requests",
+            &format!("{rate:.2}%"),
+            Some(rate),
         );
-        cell(
+        write!(
             html,
-            request_time(row.get(3)?).unwrap_or_else(|_| "—".into()),
-        );
-        html.push_str("</tr>");
+            r#"<td class="number" data-i18n-attrs="data-label" data-label="Most recent request">{}</td></tr>"#,
+            request_time(row.get(3)?).unwrap_or_else(|_| "—".into())
+        )
+        .unwrap();
     }
     table_end(
         html,
         columns.len() + 1,
-        empty.then_some("No requests recorded yet."),
+        (total == 0).then(|| empty_time(criteria)),
     );
-    Ok(())
+    Ok(total)
 }
 
 #[derive(Default)]
@@ -570,7 +686,7 @@ fn usage_table(
         let name = page::escape(model);
         write!(
             html,
-            r#"<tr><th scope="row"><a{marker} href="{}">{name}</a></th>"#,
+            r#"<tr><th scope="row"><span aria-hidden="true" class="model-dot" data-model="{name}"></span><a{marker} href="{}">{name}</a></th>"#,
             page::url("/", &log_query)
         )
         .unwrap();
@@ -601,6 +717,7 @@ fn usage_table(
         columns.len() + 1,
         empty.then_some("No requests match these filters."),
     );
+    html.push_str("</section>");
     let distribution = models
         .iter()
         .map(|(name, usage)| (name.as_str(), usage.totals.requests));
@@ -631,9 +748,10 @@ mod tests {
         breakdown(&mut html, &db, Group::Endpoint, &criteria, logs).unwrap();
         assert!(html.contains(r#"href="/?endpoint=chat%2Fcompletions&amp;"#));
         html.clear();
-        outcomes_table(&mut html, &db).unwrap();
-        assert!(html.contains(r#"href="/?outcome=failure&amp;time=">Failed"#));
-        assert!(html.contains(">100.00%</td>"));
+        let logs = drill_down(&db, &search, &criteria).unwrap();
+        outcomes_table(&mut html, &db, &criteria, logs).unwrap();
+        assert!(html.contains(r#"href="/?outcome=failure&amp;"#));
+        assert!(html.contains(">100.00%</strong>"));
     }
 
     #[test]
@@ -678,11 +796,14 @@ mod tests {
         for table in [Some(&prices), None] {
             let mut html = String::new();
             overview_table(&mut html, &db, table, as_of).unwrap();
-            assert!(html.contains(r#"<strong class="metric-value">4</strong>"#));
-            assert!(html.contains("Model success rates · last 24 hours"));
+            assert!(html.contains(r#"<strong class="overview-request-total">4</strong>"#));
+            assert!(
+                html.contains(">Model success rates</h2>")
+                    && html.contains(">Last 24 hours</span>")
+            );
             assert!(html.contains(&format!(r#"href="{link}">metered</a>"#)));
-            assert!(html.contains(">50.00%</td>"));
-            assert!(html.contains(">other</a>") && html.contains(">—</td>"));
+            assert!(html.contains(">50.00%</strong>"));
+            assert!(html.contains(">other</a>") && html.contains(">—</strong></div></td>"));
             assert!(!html.contains("future-model") && !html.contains("retired"));
             if table.is_some() {
                 assert!(
@@ -852,11 +973,8 @@ mod tests {
         assert_eq!(
             points
                 .iter()
-                .map(|p| p["tokens"]["input"]
-                    .as_str()
-                    .unwrap()
-                    .parse::<i128>()
-                    .unwrap())
+                .filter_map(|p| p["tokens"]["input"].as_str())
+                .map(|input| input.parse::<i128>().unwrap())
                 .sum::<i128>(),
             500
         );
@@ -869,7 +987,7 @@ mod tests {
             assert!(html.find("Token usage by model").unwrap() < html.find(title).unwrap());
         }
         let (url, _) = html
-            .split_once(r#"<tr><th scope="row"><a href=""#)
+            .split_once(r#"</span><a href=""#)
             .unwrap()
             .1
             .split_once('"')

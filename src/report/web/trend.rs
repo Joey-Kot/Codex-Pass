@@ -5,6 +5,7 @@ use anyhow::Result;
 use chrono::{Datelike, Days, Local, Months, NaiveDate, TimeZone};
 use rusqlite::{Connection, OptionalExtension, params_from_iter};
 use serde::Serialize;
+use std::collections::BTreeMap;
 
 const MINUTE: i64 = 60_000;
 const HOUR: i64 = 60 * MINUTE;
@@ -172,12 +173,91 @@ impl TimeBuckets {
         self.starts.partition_point(|&at| at <= started) - 1
     }
 
-    pub fn labels(&self) -> impl Iterator<Item = (String, String)> + '_ {
+    fn bounds(&self) -> impl Iterator<Item = (i64, i64)> + '_ {
         self.starts.iter().enumerate().map(|(index, &start)| {
             let end = self.starts.get(index + 1).map_or(self.end, |next| next - 1);
-            (timestamp(start), timestamp(end))
+            (start, end)
         })
     }
+
+    pub fn labels(&self) -> impl Iterator<Item = (String, String)> + '_ {
+        self.bounds()
+            .map(|(start, end)| (timestamp(start), timestamp(end)))
+    }
+}
+
+// The dimension comes from the report's fixed SQL expressions.
+pub(super) fn grouped_requests(
+    db: &Connection,
+    criteria: &Criteria,
+    dimension: &'static str,
+) -> Result<String> {
+    let time = TimeBuckets::for_query(db, criteria)?;
+    let join = if criteria.clause.is_empty() {
+        "WHERE"
+    } else {
+        "AND"
+    };
+    // Aggregate inside SQLite using the timestamp index. Each request belongs to
+    // one inclusive interval, and the table and chart read the same snapshot.
+    let sql = format!(
+        "SELECT {dimension}, COUNT(*) FROM {}{} {join} started_at_ms BETWEEN ? AND ? GROUP BY 1",
+        criteria.table, criteria.clause,
+    );
+    let mut query = db.prepare(&sql)?;
+    let mut categories = BTreeMap::<String, BTreeMap<usize, u64>>::new();
+    for (index, (start, end)) in time.bounds().enumerate() {
+        let params = criteria
+            .bindings
+            .iter()
+            .cloned()
+            .chain([start.into(), end.into()]);
+        let mut rows = query.query(params_from_iter(params))?;
+        while let Some(row) = rows.next()? {
+            categories
+                .entry(row.get(0)?)
+                .or_default()
+                .insert(index, row.get(1)?);
+        }
+    }
+
+    #[derive(Serialize)]
+    struct Series {
+        name: String,
+        requests: u64,
+        points: BTreeMap<usize, u64>,
+    }
+    #[derive(Serialize)]
+    struct Chart<'a> {
+        interval: Option<&'a Interval>,
+        axis: &'a str,
+        buckets: Vec<(String, String)>,
+        series: Vec<Series>,
+    }
+    let mut series: Vec<_> = categories
+        .into_iter()
+        .map(|(name, points)| Series {
+            name,
+            requests: points.values().sum(),
+            points,
+        })
+        .collect();
+    series.sort_unstable_by(|a, b| {
+        b.requests
+            .cmp(&a.requests)
+            .then_with(|| a.name.cmp(&b.name))
+    });
+    let buckets = if series.is_empty() {
+        Vec::new()
+    } else {
+        time.labels().collect()
+    };
+    Ok(serde_json::to_string(&Chart {
+        interval: time.interval.as_ref(),
+        axis: time.axis,
+        buckets,
+        series,
+    })?)
 }
 
 impl Trend {
@@ -215,12 +295,7 @@ impl Trend {
             for (bucket, (start, end)) in self.counts.iter().zip(self.time.labels()) {
                 let count = &bucket.usage;
                 let [input, cache, _, output, _] = count.tokens;
-                // A quiet interval has zero consumption. A reported interval
-                // with no upstream value for a component has a gap instead.
-                let value = |v: Option<i128>| {
-                    v.or_else(|| (count.requests == 0).then_some(0))
-                        .map(|v| v.to_string())
-                };
+                let value = |v: Option<i128>| v.map(|v| v.to_string());
                 points.push(Point {
                     start,
                     end,
@@ -366,7 +441,7 @@ mod tests {
         assert_eq!(points[1]["requests"], 0);
         assert_eq!(
             points[1]["tokens"],
-            serde_json::json!({"input":"0", "cache":"0", "output":"0", "total":"0"})
+            serde_json::json!({"input":null, "cache":null, "output":null, "total":null})
         );
         assert!(points[1]["cacheInputs"].is_null());
         assert_eq!(points[2]["requests"], 1);
