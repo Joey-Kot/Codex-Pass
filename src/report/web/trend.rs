@@ -46,9 +46,26 @@ pub(super) struct Trend {
 #[derive(Default)]
 struct Bucket {
     usage: Usage,
-    // Both sides of a cache-hit ratio must come from the same requests.
-    cache_hits: i128,
-    cache_inputs: i128,
+    cache: CacheCounts,
+}
+
+#[derive(Default)]
+struct CacheCounts {
+    hits: i128,
+    inputs: i128,
+}
+
+impl CacheCounts {
+    fn record(&mut self, input: Option<i64>, cache: Option<i64>) {
+        // Both sides of a cache-hit ratio must come from the same requests.
+        if let (Some(input), Some(cache)) = (input, cache)
+            && input > 0
+            && (0..=input).contains(&cache)
+        {
+            self.hits += i128::from(cache);
+            self.inputs += i128::from(input);
+        }
+    }
 }
 
 #[derive(Serialize)]
@@ -190,9 +207,9 @@ impl TimeBuckets {
 pub(super) fn grouped_requests(
     db: &Connection,
     criteria: &Criteria,
+    time: &TimeBuckets,
     dimension: &'static str,
 ) -> Result<String> {
-    let time = TimeBuckets::for_query(db, criteria)?;
     let join = if criteria.clause.is_empty() {
         "WHERE"
     } else {
@@ -260,6 +277,116 @@ pub(super) fn grouped_requests(
     })?)
 }
 
+pub(super) struct GroupedUsage {
+    pub tokens: String,
+    pub cache: Option<String>,
+}
+
+pub(super) fn grouped_usage(
+    db: &Connection,
+    criteria: &Criteria,
+    time: &TimeBuckets,
+    dimension: &'static str,
+    include_cache: bool,
+) -> Result<GroupedUsage> {
+    let join = if criteria.clause.is_empty() {
+        "WHERE"
+    } else {
+        "AND"
+    };
+    let cache_column = if include_cache {
+        "cache_read_tokens"
+    } else {
+        "NULL"
+    };
+    let sql = format!(
+        "SELECT {dimension}, started_at_ms, input_tokens, output_tokens, {cache_column}
+         FROM {}{} {join} (input_tokens IS NOT NULL OR output_tokens IS NOT NULL)",
+        criteria.table, criteria.clause,
+    );
+    let mut query = db.prepare(&sql)?;
+    let mut rows = query.query(params_from_iter(&criteria.bindings))?;
+    #[derive(Default)]
+    struct UsageBucket {
+        tokens: i128,
+        cache: CacheCounts,
+    }
+    // Accumulate in i128 and send decimal strings to keep large counts exact in JavaScript.
+    let mut categories = BTreeMap::<String, BTreeMap<usize, UsageBucket>>::new();
+    while let Some(row) = rows.next()? {
+        let index = time.index(row.get(1)?);
+        let input: Option<i64> = row.get(2)?;
+        let output: Option<i64> = row.get(3)?;
+        let bucket = categories
+            .entry(row.get(0)?)
+            .or_default()
+            .entry(index)
+            .or_default();
+        bucket.tokens += i128::from(input.unwrap_or(0)) + i128::from(output.unwrap_or(0));
+        bucket.cache.record(input, row.get(4)?);
+    }
+
+    #[derive(Serialize)]
+    struct CacheSeries<'a> {
+        name: &'a str,
+        points: BTreeMap<usize, [String; 2]>,
+    }
+    let cache = if include_cache {
+        let series: Vec<_> = categories
+            .iter()
+            .filter_map(|(name, buckets)| {
+                let points: BTreeMap<_, _> = buckets
+                    .iter()
+                    .filter(|(_, bucket)| bucket.cache.inputs > 0)
+                    .map(|(&index, bucket)| {
+                        let cache = &bucket.cache;
+                        (index, [cache.hits.to_string(), cache.inputs.to_string()])
+                    })
+                    .collect();
+                (!points.is_empty()).then_some(CacheSeries { name, points })
+            })
+            .collect();
+        Some(serde_json::to_string(&series)?)
+    } else {
+        None
+    };
+
+    #[derive(Serialize)]
+    struct Series {
+        name: String,
+        total: String,
+        points: BTreeMap<usize, String>,
+    }
+    let mut series: Vec<_> = categories
+        .into_iter()
+        .map(|(name, points)| {
+            (
+                points.values().map(|bucket| bucket.tokens).sum::<i128>(),
+                name,
+                points,
+            )
+        })
+        .collect();
+    series.sort_unstable_by(|(a, a_name, _), (b, b_name, _)| {
+        b.cmp(a).then_with(|| a_name.cmp(b_name))
+    });
+    let data: Vec<_> = series
+        .into_iter()
+        .map(|(total, name, points)| Series {
+            name,
+            total: total.to_string(),
+            points: points
+                .into_iter()
+                .map(|(index, bucket)| (index, bucket.tokens.to_string()))
+                .collect(),
+        })
+        .collect();
+    Ok(GroupedUsage {
+        tokens: serde_json::to_string(&data)?,
+        cache,
+    })
+}
+
 impl Trend {
     pub fn for_query(db: &Connection, criteria: &Criteria) -> Result<Self> {
         Ok(Self::with_time(TimeBuckets::for_query(db, criteria)?))
@@ -274,13 +401,7 @@ impl Trend {
         let index = self.time.index(started);
         let bucket = &mut self.counts[index];
         bucket.usage.record(tokens);
-        if let [Some(input), Some(cache), ..] = tokens
-            && input > 0
-            && (0..=input).contains(&cache)
-        {
-            bucket.cache_hits += i128::from(cache);
-            bucket.cache_inputs += i128::from(input);
-        }
+        bucket.cache.record(tokens[0], tokens[1]);
     }
 
     pub fn json<'a>(&self, models: impl Iterator<Item = (&'a str, usize)>) -> Result<String> {
@@ -306,9 +427,9 @@ impl Trend {
                         cache: value(cache),
                         output: value(output),
                     },
-                    cache_hits: (bucket.cache_inputs > 0).then(|| bucket.cache_hits.to_string()),
-                    cache_inputs: (bucket.cache_inputs > 0)
-                        .then(|| bucket.cache_inputs.to_string()),
+                    cache_hits: (bucket.cache.inputs > 0).then(|| bucket.cache.hits.to_string()),
+                    cache_inputs: (bucket.cache.inputs > 0)
+                        .then(|| bucket.cache.inputs.to_string()),
                 });
             }
         }

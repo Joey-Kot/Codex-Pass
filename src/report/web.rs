@@ -246,7 +246,7 @@ async fn usage_chart_script() -> impl IntoResponse {
             "\n",
             include_str!("web/line-chart.js"),
             "\n",
-            include_str!("web/usage-pie.js"),
+            include_str!("web/share-pie.js"),
             "\n",
             include_str!("web/usage-chart.js")
         ),
@@ -260,6 +260,8 @@ async fn grouped_chart_script() -> impl IntoResponse {
             include_str!("web/chart-time.js"),
             "\n",
             include_str!("web/line-chart.js"),
+            "\n",
+            include_str!("web/share-pie.js"),
             "\n",
             include_str!("web/grouped-chart.js")
         ),

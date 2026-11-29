@@ -1,2 +1,323 @@
 <?xml version='1.0' encoding='UTF-8'?>
-<svg xmlns="http://www.w3.org/2000/svg" font-family="&quot;Samsung Sans&quot;, Rubik, &quot;Noto Sans&quot;, &quot;Noto Sans SC&quot;, &quot;Samsung Sans&quot;, Rubik, &quot;Noto Sans&quot;, &quot;Noto Sans SC&quot;, -apple-system, BlinkMacSystemFont, &quot;Segoe UI&quot;, sans-serif" font-weight="430" data-d-component="svg" fill="currentColor" style="color:rgb(255, 255, 255)" viewBox="0 0 1752 832" width="100%"><rect width="1752" height="832" fill="#10131f"/><g font-family="Inter, Arial, sans-serif"><rect width="1752" height="59" fill="#181c2b"/><g transform="translate(38 13) scale(1.375)"><path fill="#ad95fc" d="M22.282 9.821a6 6 0 0 0-.516-4.91a6.05 6.05 0 0 0-6.51-2.9A6.065 6.065 0 0 0 4.981 4.18a6 6 0 0 0-3.998 2.9a6.05 6.05 0 0 0 .743 7.097a5.98 5.98 0 0 0 .51 4.911a6.05 6.05 0 0 0 6.515 2.9A6 6 0 0 0 13.26 24a6.06 6.06 0 0 0 5.772-4.206a6 6 0 0 0 3.997-2.9a6.06 6.06 0 0 0-.747-7.073M13.26 22.43a4.48 4.48 0 0 1-2.876-1.04l.141-.081l4.779-2.758a.8.8 0 0 0 .392-.681v-6.737l2.02 1.168a.07.07 0 0 1 .038.052v5.583a4.504 4.504 0 0 1-4.494 4.494M3.6 18.304a4.47 4.47 0 0 1-.535-3.014l.142.085l4.783 2.759a.77.77 0 0 0 .78 0l5.843-3.369v2.332a.08.08 0 0 1-.033.062L9.74 19.95a4.5 4.5 0 0 1-6.14-1.646M2.34 7.896a4.5 4.5 0 0 1 2.366-1.973V11.6a.77.77 0 0 0 .388.677l5.815 3.354l-2.02 1.168a.08.08 0 0 1-.071 0l-4.83-2.786A4.504 4.504 0 0 1 2.34 7.872zm16.597 3.855l-5.833-3.387L15.119 7.2a.08.08 0 0 1 .071 0l4.83 2.791a4.494 4.494 0 0 1-.676 8.105v-5.678a.79.79 0 0 0-.407-.667m2.01-3.023l-.141-.085l-4.774-2.782a.78.78 0 0 0-.785 0L9.409 9.23V6.897a.07.07 0 0 1 .028-.061l4.83-2.787a4.5 4.5 0 0 1 6.68 4.66zm-12.64 4.135l-2.02-1.164a.08.08 0 0 1-.038-.057V6.075a4.5 4.5 0 0 1 7.375-3.453l-.142.08L8.704 5.46a.8.8 0 0 0-.393.681zm1.097-2.365l2.602-1.5l2.607 1.5v2.999l-2.597 1.5l-2.607-1.5Z"/></g><text x="85" y="36" font-size="20" font-weight="700" fill="#f5f3fb">Codex-Pass</text><text x="314" y="35" font-size="14" text-anchor="middle" fill="#b3b8cb" font-weight="400">Overview</text><text x="420" y="35" font-size="14" text-anchor="middle" fill="#b3b8cb" font-weight="400">Usage</text><text x="541" y="35" font-size="14" text-anchor="middle" fill="#b3b8cb" font-weight="400">Request logs</text><text x="674" y="35" font-size="14" text-anchor="middle" fill="#b3b8cb" font-weight="400">Endpoints</text><text x="787" y="35" font-size="14" text-anchor="middle" fill="#c5b2ff" font-weight="600">Models</text><text x="897" y="35" font-size="14" text-anchor="middle" fill="#b3b8cb" font-weight="400">Outcomes</text><text x="1027" y="35" font-size="14" text-anchor="middle" fill="#b3b8cb" font-weight="400">Performance</text><text x="1165" y="35" font-size="14" text-anchor="middle" fill="#b3b8cb" font-weight="400">Quota Reset</text><rect x="750" y="56" width="74" height="3" rx="1.5" fill="#a38af1"/><rect x="1544" y="12" width="125" height="35" rx="8" fill="#222638" stroke="#363b50"/><g stroke="#c5c9d7" stroke-width="1.2" fill="none"><circle cx="1561" cy="29.5" r="7"/><ellipse cx="1561" cy="29.5" rx="3.2" ry="7"/><path d="M1554 29.5H1568M1647 27l4 4 4 -4"/></g><text x="1575" y="34" font-size="13" fill="#e6e5f0">English</text><rect x="1680" y="12" width="40" height="35" rx="8" fill="#222638" stroke="#363b50"/><path d="M1700 21A9 9 0 1 0 1709 34A10 10 0 0 1 1700 21Z" fill="none" stroke="#c6b6f9" stroke-width="1.6"/><rect x="32" y="78" width="1688" height="373" rx="13" fill="#1a1e30" stroke="#2c3145"/><rect x="44" y="94" width="158" height="35" rx="8" fill="#302a47" stroke="#41365c"/><g transform="translate(56 106)" stroke="#bba5fa" stroke-width="1.7" stroke-linecap="round" fill="none"><path d="M6 0h10M6 6h10M6 12h10"/><path d="M0 0h.5M0 6h.5M0 12h.5" stroke-width="2.3"/></g><text x="80" y="116" font-size="13" font-weight="600" fill="#c8b7fa">4,418 requests</text><rect x="1098" y="94" width="345" height="35" rx="7" fill="#222639" stroke="#373d53"/><g transform="translate(1111 103)" stroke="#a8afc5" stroke-width="1.4" fill="none" stroke-linecap="round"><rect x="0" y="2" width="14" height="13" rx="2"/><path d="M0 6h14M4 0v5M10 0v5"/></g><text x="1137" y="116" font-size="13" fill="#e2e3ee">Last 7 days</text><path d="M1421 109l4 4 4 -4" stroke="#aab0c5" stroke-width="1.4" fill="none"/><rect x="1457" y="94" width="155" height="35" rx="7" fill="#a18aee"/><path d="M1473 104h15l-6 7v6l-3 -2v-4Z" stroke="#201a36" stroke-width="1.4" fill="none" stroke-linejoin="round"/><text x="1545" y="116" font-size="13" text-anchor="middle" font-weight="600" fill="#211b39">Apply filters</text><rect x="1626" y="94" width="82" height="35" rx="7" fill="#252a3d" stroke="#373c51"/><text x="1667" y="116" font-size="13" text-anchor="middle" fill="#c6cadd">Reset</text><rect x="44" y="145" width="1664" height="34" rx="6" fill="#24293e"/><text x="56" y="167" font-size="12.5" font-weight="600" text-anchor="start" fill="#acb3ca">Model</text><text x="650" y="167" font-size="12.5" font-weight="600" text-anchor="end" fill="#acb3ca">Requests</text><text x="840" y="167" font-size="12.5" font-weight="600" text-anchor="end" fill="#acb3ca">Succeeded</text><text x="995" y="167" font-size="12.5" font-weight="600" text-anchor="end" fill="#acb3ca">Failed</text><text x="1170" y="167" font-size="12.5" font-weight="600" text-anchor="end" fill="#acb3ca">Canceled</text><text x="1325" y="167" font-size="12.5" font-weight="600" text-anchor="end" fill="#acb3ca">Unfinished</text><text x="1400" y="167" font-size="12.5" font-weight="600" text-anchor="start" fill="#acb3ca">Success rate</text><g transform="translate(0 179)"><path d="M56 52H1696" stroke="#2a2f43" stroke-width=".8"/><circle cx="60" cy="26" r="4" fill="#9e85f0"/><text x="73" y="31" font-size="14" font-weight="500" fill="#c2adfa" text-decoration="underline">gpt-6.2-astra</text><text x="650" y="31" text-anchor="end" font-size="14" font-weight="600" fill="#e1e3ed">2,661</text><text x="840" y="31" text-anchor="end" font-size="14" font-weight="400" fill="#e1e3ed">2,427</text><text x="995" y="31" text-anchor="end" font-size="14" font-weight="400" fill="#ed8195">14</text><text x="1170" y="31" text-anchor="end" font-size="14" font-weight="400" fill="#e8c38a">220</text><text x="1325" y="31" text-anchor="end" font-size="14" font-weight="400" fill="#929ab3">0</text><rect x="1400" y="22" width="204" height="8" rx="4" fill="#353e4e"/><rect x="1400" y="22" width="202.8372" height="8" rx="4" fill="#53c7b5"/><text x="1696" y="31" font-size="14" font-weight="600" text-anchor="end" fill="#79d8c5">99.43%</text></g><g transform="translate(0 231)"><rect x="44" width="1664" height="52" fill="#1d2235"/><path d="M56 52H1696" stroke="#2a2f43" stroke-width=".8"/><circle cx="60" cy="26" r="4" fill="#53c7c0"/><text x="73" y="31" font-size="14" font-weight="500" fill="#c2adfa" text-decoration="underline">gpt-6.2-sol</text><text x="650" y="31" text-anchor="end" font-size="14" font-weight="600" fill="#e1e3ed">1,453</text><text x="840" y="31" text-anchor="end" font-size="14" font-weight="400" fill="#e1e3ed">1,379</text><text x="995" y="31" text-anchor="end" font-size="14" font-weight="400" fill="#ed8195">2</text><text x="1170" y="31" text-anchor="end" font-size="14" font-weight="400" fill="#e8c38a">72</text><text x="1325" y="31" text-anchor="end" font-size="14" font-weight="400" fill="#929ab3">0</text><rect x="1400" y="22" width="204" height="8" rx="4" fill="#353e4e"/><rect x="1400" y="22" width="203.7144" height="8" rx="4" fill="#53c7b5"/><text x="1696" y="31" font-size="14" font-weight="600" text-anchor="end" fill="#79d8c5">99.86%</text></g><g transform="translate(0 283)"><path d="M56 52H1696" stroke="#2a2f43" stroke-width=".8"/><circle cx="60" cy="26" r="4" fill="#d7a4e3"/><text x="73" y="31" font-size="14" font-weight="500" fill="#c2adfa" text-decoration="underline">gpt-6.1-terra</text><text x="650" y="31" text-anchor="end" font-size="14" font-weight="600" fill="#e1e3ed">207</text><text x="840" y="31" text-anchor="end" font-size="14" font-weight="400" fill="#e1e3ed">205</text><text x="995" y="31" text-anchor="end" font-size="14" font-weight="400" fill="#929ab3">0</text><text x="1170" y="31" text-anchor="end" font-size="14" font-weight="400" fill="#e8c38a">2</text><text x="1325" y="31" text-anchor="end" font-size="14" font-weight="400" fill="#929ab3">0</text><rect x="1400" y="22" width="204" height="8" rx="4" fill="#353e4e"/><rect x="1400" y="22" width="204.0000" height="8" rx="4" fill="#53c7b5"/><text x="1696" y="31" font-size="14" font-weight="600" text-anchor="end" fill="#79d8c5">100.00%</text></g><g transform="translate(0 335)"><rect x="44" width="1664" height="52" fill="#1d2235"/><path d="M56 52H1696" stroke="#2a2f43" stroke-width=".8"/><circle cx="60" cy="26" r="4" fill="#69a5e8"/><text x="73" y="31" font-size="14" font-weight="500" fill="#c2adfa" text-decoration="underline">gpt-6-luna</text><text x="650" y="31" text-anchor="end" font-size="14" font-weight="600" fill="#e1e3ed">82</text><text x="840" y="31" text-anchor="end" font-size="14" font-weight="400" fill="#e1e3ed">82</text><text x="995" y="31" text-anchor="end" font-size="14" font-weight="400" fill="#929ab3">0</text><text x="1170" y="31" text-anchor="end" font-size="14" font-weight="400" fill="#929ab3">0</text><text x="1325" y="31" text-anchor="end" font-size="14" font-weight="400" fill="#929ab3">0</text><rect x="1400" y="22" width="204" height="8" rx="4" fill="#353e4e"/><rect x="1400" y="22" width="204.0000" height="8" rx="4" fill="#53c7b5"/><text x="1696" y="31" font-size="14" font-weight="600" text-anchor="end" fill="#79d8c5">100.00%</text></g><g transform="translate(0 387)"><circle cx="60" cy="26" r="4" fill="#dfb675"/><text x="73" y="31" font-size="14" font-weight="500" fill="#c2adfa" text-decoration="underline">codex-auto-review</text><text x="650" y="31" text-anchor="end" font-size="14" font-weight="600" fill="#e1e3ed">15</text><text x="840" y="31" text-anchor="end" font-size="14" font-weight="400" fill="#e1e3ed">15</text><text x="995" y="31" text-anchor="end" font-size="14" font-weight="400" fill="#929ab3">0</text><text x="1170" y="31" text-anchor="end" font-size="14" font-weight="400" fill="#929ab3">0</text><text x="1325" y="31" text-anchor="end" font-size="14" font-weight="400" fill="#929ab3">0</text><rect x="1400" y="22" width="204" height="8" rx="4" fill="#353e4e"/><rect x="1400" y="22" width="204.0000" height="8" rx="4" fill="#53c7b5"/><text x="1696" y="31" font-size="14" font-weight="600" text-anchor="end" fill="#79d8c5">100.00%</text></g><g id="requests-over-time"><title>Requests over time</title><desc>Daily trend visually reconstructed from the supplied screenshot; exact daily counts are not available. Table totals are transcribed from the screenshot.</desc><rect x="32" y="469" width="1688" height="344" rx="13" fill="#1a1e30" stroke="#2c3145"/><text x="54" y="497" fill="#edebf7" font-size="16" font-weight="650">Requests over time</text><rect x="1600" y="480" width="96" height="25" rx="6" fill="#282d42"/><text x="1648" y="496.5" fill="#b5bbd0" font-size="11.5" text-anchor="middle">Interval · 1 day</text><g id="legend-0"><rect x="56" y="515" width="118" height="24" rx="6" fill="#222639" stroke="#373d53"/><rect x="63" y="521" width="12" height="12" rx="2.5" fill="#9e85f0"/><path d="M65.5 527l2.5 2.5 5 -6" stroke="#201a36" stroke-width="1.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/><text x="81" y="531.3" fill="#b5bbd0" font-size="11.5">gpt-6.2-astra</text></g><g id="legend-1"><rect x="182" y="515" width="105" height="24" rx="6" fill="#222639" stroke="#373d53"/><rect x="189" y="521" width="12" height="12" rx="2.5" fill="#53c7c0"/><path d="M191.5 527l2.5 2.5 5 -6" stroke="#201a36" stroke-width="1.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/><text x="207" y="531.3" fill="#b5bbd0" font-size="11.5">gpt-6.2-sol</text></g><g id="legend-2"><rect x="295" y="515" width="118" height="24" rx="6" fill="#222639" stroke="#373d53"/><rect x="302" y="521" width="12" height="12" rx="2.5" fill="#d7a4e3"/><path d="M304.5 527l2.5 2.5 5 -6" stroke="#201a36" stroke-width="1.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/><text x="320" y="531.3" fill="#b5bbd0" font-size="11.5">gpt-6.1-terra</text></g><g id="legend-3"><rect x="421" y="515" width="98" height="24" rx="6" fill="#222639" stroke="#373d53"/><rect x="428" y="521" width="12" height="12" rx="2.5" fill="#69a5e8"/><path d="M430.5 527l2.5 2.5 5 -6" stroke="#201a36" stroke-width="1.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/><text x="446" y="531.3" fill="#b5bbd0" font-size="11.5">gpt-6-luna</text></g><g id="legend-4"><rect x="527" y="515" width="146" height="24" rx="6" fill="#222639" stroke="#373d53"/><rect x="534" y="521" width="12" height="12" rx="2.5" fill="#dfb675"/><path d="M536.5 527l2.5 2.5 5 -6" stroke="#201a36" stroke-width="1.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/><text x="552" y="531.3" fill="#b5bbd0" font-size="11.5">codex-auto-review</text></g><path d="M94 778.00H1696" stroke="#303549" stroke-width="0.8" fill="none"/><text x="84" y="782.0" fill="#929ab3" font-size="11" text-anchor="end">0</text><path d="M94 705.33H1696" stroke="#303549" stroke-width="0.8" fill="none"/><text x="84" y="709.3333333333334" fill="#929ab3" font-size="11" text-anchor="end">1.00K</text><path d="M94 632.67H1696" stroke="#303549" stroke-width="0.8" fill="none"/><text x="84" y="636.6666666666666" fill="#929ab3" font-size="11" text-anchor="end">2.00K</text><path d="M94 560.00H1696" stroke="#303549" stroke-width="0.8" fill="none"/><text x="84" y="564.0" fill="#929ab3" font-size="11" text-anchor="end">3.00K</text><polyline points="94.00,778.00 322.86,778.00 551.71,778.00 780.57,777.18 1009.43,774.71 1238.29,766.48 1467.14,596.20 1696.00,778.00" fill="none" stroke="#9e85f0" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" id="series-0"/><polyline points="94.00,778.00 322.86,777.18 551.71,777.18 780.57,773.89 1009.43,767.31 1238.29,732.75 1467.14,740.98 1696.00,768.95" fill="none" stroke="#53c7c0" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" id="series-1"/><polyline points="94.00,778.00 322.86,777.18 551.71,775.53 780.57,776.35 1009.43,777.18 1238.29,775.53 1467.14,774.71 1696.00,778.00" fill="none" stroke="#d7a4e3" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" id="series-2"/><polyline points="94.00,778.00 322.86,778.00 551.71,778.00 780.57,777.18 1009.43,776.35 1238.29,778.00 1467.14,776.35 1696.00,778.00" fill="none" stroke="#69a5e8" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" id="series-3"/><polyline points="94.00,778.00 322.86,778.00 551.71,778.00 780.57,778.00 1009.43,778.00 1238.29,778.00 1467.14,777.18 1696.00,778.00" fill="none" stroke="#dfb675" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" id="series-4"/><text x="94.0" y="798" fill="#929ab3" font-size="11" text-anchor="start">Nov 21</text><text x="322.8571428571429" y="798" fill="#929ab3" font-size="11" text-anchor="middle">Nov 22</text><text x="551.7142857142858" y="798" fill="#929ab3" font-size="11" text-anchor="middle">Nov 23</text><text x="780.5714285714286" y="798" fill="#929ab3" font-size="11" text-anchor="middle">Nov 24</text><text x="1009.4285714285714" y="798" fill="#929ab3" font-size="11" text-anchor="middle">Nov 25</text><text x="1238.2857142857142" y="798" fill="#929ab3" font-size="11" text-anchor="middle">Nov 26</text><text x="1467.142857142857" y="798" fill="#929ab3" font-size="11" text-anchor="middle">Nov 27</text><text x="1696.0" y="798" fill="#929ab3" font-size="11" text-anchor="end">Nov 28</text></g></g></svg>
+<svg xmlns="http://www.w3.org/2000/svg" font-family="&quot;Samsung Sans&quot;, Rubik, &quot;Noto Sans&quot;, &quot;Noto Sans SC&quot;, &quot;Samsung Sans&quot;, Rubik, &quot;Noto Sans&quot;, &quot;Noto Sans SC&quot;, -apple-system, BlinkMacSystemFont, &quot;Segoe UI&quot;, sans-serif" font-weight="430" data-d-component="svg" fill="currentColor" style="color:rgb(255, 255, 255)" viewBox="0 0 1752 1370" width="100%"><rect width="1752" height="1370" fill="#10131f"/><g font-family="Inter, Arial, sans-serif"><rect width="1752" height="59" fill="#181c2b"/><g transform="translate(38 13) scale(1.375)"><path fill="#ad95fc" d="M22.282 9.821a6 6 0 0 0-.516-4.91a6.05 6.05 0 0 0-6.51-2.9A6.065 6.065 0 0 0 4.981 4.18a6 6 0 0 0-3.998 2.9a6.05 6.05 0 0 0 .743 7.097a5.98 5.98 0 0 0 .51 4.911a6.05 6.05 0 0 0 6.515 2.9A6 6 0 0 0 13.26 24a6.06 6.06 0 0 0 5.772-4.206a6 6 0 0 0 3.997-2.9a6.06 6.06 0 0 0-.747-7.073M13.26 22.43a4.48 4.48 0 0 1-2.876-1.04l.141-.081l4.779-2.758a.8.8 0 0 0 .392-.681v-6.737l2.02 1.168a.07.07 0 0 1 .038.052v5.583a4.504 4.504 0 0 1-4.494 4.494M3.6 18.304a4.47 4.47 0 0 1-.535-3.014l.142.085l4.783 2.759a.77.77 0 0 0 .78 0l5.843-3.369v2.332a.08.08 0 0 1-.033.062L9.74 19.95a4.5 4.5 0 0 1-6.14-1.646M2.34 7.896a4.5 4.5 0 0 1 2.366-1.973V11.6a.77.77 0 0 0 .388.677l5.815 3.354l-2.02 1.168a.08.08 0 0 1-.071 0l-4.83-2.786A4.504 4.504 0 0 1 2.34 7.872zm16.597 3.855l-5.833-3.387L15.119 7.2a.08.08 0 0 1 .071 0l4.83 2.791a4.494 4.494 0 0 1-.676 8.105v-5.678a.79.79 0 0 0-.407-.667m2.01-3.023l-.141-.085l-4.774-2.782a.78.78 0 0 0-.785 0L9.409 9.23V6.897a.07.07 0 0 1 .028-.061l4.83-2.787a4.5 4.5 0 0 1 6.68 4.66zm-12.64 4.135l-2.02-1.164a.08.08 0 0 1-.038-.057V6.075a4.5 4.5 0 0 1 7.375-3.453l-.142.08L8.704 5.46a.8.8 0 0 0-.393.681zm1.097-2.365l2.602-1.5l2.607 1.5v2.999l-2.597 1.5l-2.607-1.5Z"/></g><text x="85" y="36" font-size="20" font-weight="700" fill="#f5f3fb">Codex-Pass</text><text x="314" y="35" font-size="14" text-anchor="middle" fill="#b3b8cb" font-weight="400">Overview</text><text x="420" y="35" font-size="14" text-anchor="middle" fill="#b3b8cb" font-weight="400">Usage</text><text x="541" y="35" font-size="14" text-anchor="middle" fill="#b3b8cb" font-weight="400">Request logs</text><text x="674" y="35" font-size="14" text-anchor="middle" fill="#b3b8cb" font-weight="400">Endpoints</text><text x="787" y="35" font-size="14" text-anchor="middle" fill="#c5b2ff" font-weight="600">Models</text><text x="897" y="35" font-size="14" text-anchor="middle" fill="#b3b8cb" font-weight="400">Outcomes</text><text x="1027" y="35" font-size="14" text-anchor="middle" fill="#b3b8cb" font-weight="400">Performance</text><text x="1165" y="35" font-size="14" text-anchor="middle" fill="#b3b8cb" font-weight="400">Quota Reset</text><rect x="750" y="56" width="74" height="3" rx="1.5" fill="#a38af1"/><rect x="1544" y="12" width="125" height="35" rx="8" fill="#222638" stroke="#363b50"/><g stroke="#c5c9d7" stroke-width="1.2" fill="none"><circle cx="1561" cy="29.5" r="7"/><ellipse cx="1561" cy="29.5" rx="3.2" ry="7"/><path d="M1554 29.5H1568M1647 27l4 4 4 -4"/></g><text x="1575" y="34" font-size="13" fill="#e6e5f0">English</text><rect x="1680" y="12" width="40" height="35" rx="8" fill="#222638" stroke="#363b50"/><path d="M1700 21A9 9 0 1 0 1709 34A10 10 0 0 1 1700 21Z" fill="none" stroke="#c6b6f9" stroke-width="1.6"/><rect x="32" y="78" width="1688" height="373" rx="13" fill="#1a1e30" stroke="#2c3145"/><rect x="44" y="94" width="158" height="35" rx="8" fill="#302a47" stroke="#41365c"/><g transform="translate(56 106)" stroke="#bba5fa" stroke-width="1.7" stroke-linecap="round" fill="none"><path d="M6 0h10M6 6h10M6 12h10"/><path d="M0 0h.5M0 6h.5M0 12h.5" stroke-width="2.3"/></g><text x="80" y="116" font-size="13" font-weight="600" fill="#c8b7fa">4,418 requests</text><rect x="1098" y="94" width="345" height="35" rx="7" fill="#222639" stroke="#373d53"/><g transform="translate(1111 103)" stroke="#a8afc5" stroke-width="1.4" fill="none" stroke-linecap="round"><rect x="0" y="2" width="14" height="13" rx="2"/><path d="M0 6h14M4 0v5M10 0v5"/></g><text x="1137" y="116" font-size="13" fill="#e2e3ee">Last 7 days</text><path d="M1421 109l4 4 4 -4" stroke="#aab0c5" stroke-width="1.4" fill="none"/><rect x="1457" y="94" width="155" height="35" rx="7" fill="#a18aee"/><path d="M1473 104h15l-6 7v6l-3 -2v-4Z" stroke="#201a36" stroke-width="1.4" fill="none" stroke-linejoin="round"/><text x="1545" y="116" font-size="13" text-anchor="middle" font-weight="600" fill="#211b39">Apply filters</text><rect x="1626" y="94" width="82" height="35" rx="7" fill="#252a3d" stroke="#373c51"/><text x="1667" y="116" font-size="13" text-anchor="middle" fill="#c6cadd">Reset</text><rect x="44" y="145" width="1664" height="34" rx="6" fill="#24293e"/><text x="56" y="167" font-size="12.5" font-weight="600" text-anchor="start" fill="#acb3ca">Model</text><text x="650" y="167" font-size="12.5" font-weight="600" text-anchor="end" fill="#acb3ca">Requests</text><text x="840" y="167" font-size="12.5" font-weight="600" text-anchor="end" fill="#acb3ca">Succeeded</text><text x="995" y="167" font-size="12.5" font-weight="600" text-anchor="end" fill="#acb3ca">Failed</text><text x="1170" y="167" font-size="12.5" font-weight="600" text-anchor="end" fill="#acb3ca">Canceled</text><text x="1325" y="167" font-size="12.5" font-weight="600" text-anchor="end" fill="#acb3ca">Unfinished</text><text x="1400" y="167" font-size="12.5" font-weight="600" text-anchor="start" fill="#acb3ca">Success rate</text><g transform="translate(0 179)"><path d="M56 52H1696" stroke="#2a2f43" stroke-width=".8"/><circle cx="60" cy="26" r="4" fill="#9e85f0"/><text x="73" y="31" font-size="14" font-weight="500" fill="#c2adfa" text-decoration="underline">gpt-6.2-astra</text><text x="650" y="31" text-anchor="end" font-size="14" font-weight="600" fill="#e1e3ed">2,661</text><text x="840" y="31" text-anchor="end" font-size="14" font-weight="400" fill="#e1e3ed">2,427</text><text x="995" y="31" text-anchor="end" font-size="14" font-weight="400" fill="#ed8195">14</text><text x="1170" y="31" text-anchor="end" font-size="14" font-weight="400" fill="#e8c38a">220</text><text x="1325" y="31" text-anchor="end" font-size="14" font-weight="400" fill="#929ab3">0</text><rect x="1400" y="22" width="204" height="8" rx="4" fill="#353e4e"/><rect x="1400" y="22" width="202.8372" height="8" rx="4" fill="#53c7b5"/><text x="1696" y="31" font-size="14" font-weight="600" text-anchor="end" fill="#79d8c5">99.43%</text></g><g transform="translate(0 231)"><rect x="44" width="1664" height="52" fill="#1d2235"/><path d="M56 52H1696" stroke="#2a2f43" stroke-width=".8"/><circle cx="60" cy="26" r="4" fill="#53c7c0"/><text x="73" y="31" font-size="14" font-weight="500" fill="#c2adfa" text-decoration="underline">gpt-6.2-sol</text><text x="650" y="31" text-anchor="end" font-size="14" font-weight="600" fill="#e1e3ed">1,453</text><text x="840" y="31" text-anchor="end" font-size="14" font-weight="400" fill="#e1e3ed">1,379</text><text x="995" y="31" text-anchor="end" font-size="14" font-weight="400" fill="#ed8195">2</text><text x="1170" y="31" text-anchor="end" font-size="14" font-weight="400" fill="#e8c38a">72</text><text x="1325" y="31" text-anchor="end" font-size="14" font-weight="400" fill="#929ab3">0</text><rect x="1400" y="22" width="204" height="8" rx="4" fill="#353e4e"/><rect x="1400" y="22" width="203.7144" height="8" rx="4" fill="#53c7b5"/><text x="1696" y="31" font-size="14" font-weight="600" text-anchor="end" fill="#79d8c5">99.86%</text></g><g transform="translate(0 283)"><path d="M56 52H1696" stroke="#2a2f43" stroke-width=".8"/><circle cx="60" cy="26" r="4" fill="#d7a4e3"/><text x="73" y="31" font-size="14" font-weight="500" fill="#c2adfa" text-decoration="underline">gpt-6.1-terra</text><text x="650" y="31" text-anchor="end" font-size="14" font-weight="600" fill="#e1e3ed">207</text><text x="840" y="31" text-anchor="end" font-size="14" font-weight="400" fill="#e1e3ed">205</text><text x="995" y="31" text-anchor="end" font-size="14" font-weight="400" fill="#929ab3">0</text><text x="1170" y="31" text-anchor="end" font-size="14" font-weight="400" fill="#e8c38a">2</text><text x="1325" y="31" text-anchor="end" font-size="14" font-weight="400" fill="#929ab3">0</text><rect x="1400" y="22" width="204" height="8" rx="4" fill="#353e4e"/><rect x="1400" y="22" width="204.0000" height="8" rx="4" fill="#53c7b5"/><text x="1696" y="31" font-size="14" font-weight="600" text-anchor="end" fill="#79d8c5">100.00%</text></g><g transform="translate(0 335)"><rect x="44" width="1664" height="52" fill="#1d2235"/><path d="M56 52H1696" stroke="#2a2f43" stroke-width=".8"/><circle cx="60" cy="26" r="4" fill="#69a5e8"/><text x="73" y="31" font-size="14" font-weight="500" fill="#c2adfa" text-decoration="underline">gpt-6-luna</text><text x="650" y="31" text-anchor="end" font-size="14" font-weight="600" fill="#e1e3ed">82</text><text x="840" y="31" text-anchor="end" font-size="14" font-weight="400" fill="#e1e3ed">82</text><text x="995" y="31" text-anchor="end" font-size="14" font-weight="400" fill="#929ab3">0</text><text x="1170" y="31" text-anchor="end" font-size="14" font-weight="400" fill="#929ab3">0</text><text x="1325" y="31" text-anchor="end" font-size="14" font-weight="400" fill="#929ab3">0</text><rect x="1400" y="22" width="204" height="8" rx="4" fill="#353e4e"/><rect x="1400" y="22" width="204.0000" height="8" rx="4" fill="#53c7b5"/><text x="1696" y="31" font-size="14" font-weight="600" text-anchor="end" fill="#79d8c5">100.00%</text></g><g transform="translate(0 387)"><circle cx="60" cy="26" r="4" fill="#dfb675"/><text x="73" y="31" font-size="14" font-weight="500" fill="#c2adfa" text-decoration="underline">codex-auto-review</text><text x="650" y="31" text-anchor="end" font-size="14" font-weight="600" fill="#e1e3ed">15</text><text x="840" y="31" text-anchor="end" font-size="14" font-weight="400" fill="#e1e3ed">15</text><text x="995" y="31" text-anchor="end" font-size="14" font-weight="400" fill="#929ab3">0</text><text x="1170" y="31" text-anchor="end" font-size="14" font-weight="400" fill="#929ab3">0</text><text x="1325" y="31" text-anchor="end" font-size="14" font-weight="400" fill="#929ab3">0</text><rect x="1400" y="22" width="204" height="8" rx="4" fill="#353e4e"/><rect x="1400" y="22" width="204.0000" height="8" rx="4" fill="#53c7b5"/><text x="1696" y="31" font-size="14" font-weight="600" text-anchor="end" fill="#79d8c5">100.00%</text></g>
+<g id="requests-share" transform="translate(32 469)">
+<title>Requests by model</title>
+<desc>Example requests and shares for the selected time range.</desc>
+<rect width="660" height="282" rx="13" fill="#1a1e30" stroke="#2c3145"/>
+<text x="22" y="28" font-size="15" text-anchor="start" fill="#f1effb" font-weight="650">Requests by model</text>
+<g fill="none" stroke-width="28" transform="rotate(-90 144 141)">
+  <circle cx="144" cy="141" r="78" stroke="#a38af1" stroke-dasharray="295.1846 194.9039" stroke-dashoffset="0.0000"/>
+  <circle cx="144" cy="141" r="78" stroke="#53c7c0" stroke-dasharray="161.1812 328.9073" stroke-dashoffset="-295.1846"/>
+  <circle cx="144" cy="141" r="78" stroke="#cd97da" stroke-dasharray="22.9625 467.1260" stroke-dashoffset="-456.3658"/>
+  <circle cx="144" cy="141" r="78" stroke="#69a5e8" stroke-dasharray="9.0963 480.9922" stroke-dashoffset="-479.3283"/>
+  <circle cx="144" cy="141" r="78" stroke="#dfb675" stroke-dasharray="1.6639 488.4245" stroke-dashoffset="-488.4245"/>
+</g>
+<text x="144" y="144" font-size="25" text-anchor="middle" fill="#f1effb" font-weight="650">4,418</text>
+<text x="144" y="161" font-size="12" text-anchor="middle" fill="#a0a9c2">Requests</text>
+<circle cx="282" cy="73" r="4" fill="#a38af1"/>
+<text x="294" y="77" font-size="13" text-anchor="start" fill="#afb6cc">gpt-6.2-astra</text>
+<text x="568" y="77" font-size="13" text-anchor="end" fill="#e1e3ed" font-weight="650">2,661</text>
+<text x="638" y="77" font-size="13" text-anchor="end" fill="#bfaef5">60.23%</text>
+<path d="M278 90.00H638" stroke="#303549"/>
+<circle cx="282" cy="107" r="4" fill="#53c7c0"/>
+<text x="294" y="111" font-size="13" text-anchor="start" fill="#afb6cc">gpt-6.2-sol</text>
+<text x="568" y="111" font-size="13" text-anchor="end" fill="#e1e3ed" font-weight="650">1,453</text>
+<text x="638" y="111" font-size="13" text-anchor="end" fill="#8cd5d5">32.89%</text>
+<path d="M278 124.00H638" stroke="#303549"/>
+<circle cx="282" cy="141" r="4" fill="#cd97da"/>
+<text x="294" y="145" font-size="13" text-anchor="start" fill="#afb6cc">gpt-6.1-terra</text>
+<text x="568" y="145" font-size="13" text-anchor="end" fill="#e1e3ed" font-weight="650">207</text>
+<text x="638" y="145" font-size="13" text-anchor="end" fill="#dab7e6">4.69%</text>
+<path d="M278 158.00H638" stroke="#303549"/>
+<circle cx="282" cy="175" r="4" fill="#69a5e8"/>
+<text x="294" y="179" font-size="13" text-anchor="start" fill="#afb6cc">gpt-6-luna</text>
+<text x="568" y="179" font-size="13" text-anchor="end" fill="#e1e3ed" font-weight="650">82</text>
+<text x="638" y="179" font-size="13" text-anchor="end" fill="#9ac0ef">1.86%</text>
+<path d="M278 192.00H638" stroke="#303549"/>
+<circle cx="282" cy="209" r="4" fill="#dfb675"/>
+<text x="294" y="213" font-size="13" text-anchor="start" fill="#afb6cc">codex-auto-review</text>
+<text x="568" y="213" font-size="13" text-anchor="end" fill="#e1e3ed" font-weight="650">15</text>
+<text x="638" y="213" font-size="13" text-anchor="end" fill="#e5cba5">0.34%</text>
+<path d="M9 247.00H651" stroke="#303549"/>
+<text x="22" y="268" font-size="12" text-anchor="start" fill="#a0a9c2">4,418 requests</text>
+</g>
+<g id="requests-over-time" transform="translate(710 469)">
+<title>Requests over time</title>
+<rect width="1010" height="282" rx="13" fill="#1a1e30" stroke="#2c3145"/>
+<text x="22" y="28" font-size="15" text-anchor="start" fill="#f1effb" font-weight="650">Requests over time</text>
+<rect x="892" y="11" width="96" height="25" rx="6" fill="#282d42"/>
+<text x="940" y="27.5" font-size="11" text-anchor="middle" fill="#afb6cc">Interval · 1 day</text>
+<g class="series-toggle" transform="translate(22 44)">
+  <rect width="108" height="24" rx="5" fill="#222639" stroke="#373d53"/>
+  <rect x="8" y="6" width="12" height="12" rx="2" fill="#a38af1"/>
+  <path d="M11 12l2 2 4 -4" stroke="#201a36" stroke-width="1.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="25" y="16" font-size="11.5" text-anchor="start" fill="#afb6cc">gpt-6.2-astra</text>
+</g>
+<g class="series-toggle" transform="translate(138 44)">
+  <rect width="94" height="24" rx="5" fill="#222639" stroke="#373d53"/>
+  <rect x="8" y="6" width="12" height="12" rx="2" fill="#53c7c0"/>
+  <path d="M11 12l2 2 4 -4" stroke="#201a36" stroke-width="1.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="25" y="16" font-size="11.5" text-anchor="start" fill="#afb6cc">gpt-6.2-sol</text>
+</g>
+<g class="series-toggle" transform="translate(240 44)">
+  <rect width="106" height="24" rx="5" fill="#222639" stroke="#373d53"/>
+  <rect x="8" y="6" width="12" height="12" rx="2" fill="#cd97da"/>
+  <path d="M11 12l2 2 4 -4" stroke="#201a36" stroke-width="1.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="25" y="16" font-size="11.5" text-anchor="start" fill="#afb6cc">gpt-6.1-terra</text>
+</g>
+<g class="series-toggle" transform="translate(354 44)">
+  <rect width="92" height="24" rx="5" fill="#222639" stroke="#373d53"/>
+  <rect x="8" y="6" width="12" height="12" rx="2" fill="#69a5e8"/>
+  <path d="M11 12l2 2 4 -4" stroke="#201a36" stroke-width="1.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="25" y="16" font-size="11.5" text-anchor="start" fill="#afb6cc">gpt-6-luna</text>
+</g>
+<g class="series-toggle" transform="translate(454 44)">
+  <rect width="139" height="24" rx="5" fill="#222639" stroke="#373d53"/>
+  <rect x="8" y="6" width="12" height="12" rx="2" fill="#dfb675"/>
+  <path d="M11 12l2 2 4 -4" stroke="#201a36" stroke-width="1.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="25" y="16" font-size="11.5" text-anchor="start" fill="#afb6cc">codex-auto-review</text>
+</g>
+<path d="M65 222.00H986" stroke="#303549"/>
+<text x="58" y="225.5" font-size="11" text-anchor="end" fill="#a0a9c2">0</text>
+<path d="M65 175.33H986" stroke="#303549"/>
+<text x="58" y="178.831" font-size="11" text-anchor="end" fill="#a0a9c2">1.00K</text>
+<path d="M65 128.67H986" stroke="#303549"/>
+<text x="58" y="132.169" font-size="11" text-anchor="end" fill="#a0a9c2">2.00K</text>
+<path d="M65 82.00H986" stroke="#303549"/>
+<text x="58" y="85.5" font-size="11" text-anchor="end" fill="#a0a9c2">3.00K</text>
+<polyline class="series-curve" points="65.00,222.00 196.57,222.00 328.14,222.00 459.71,221.47 591.29,219.89 722.86,214.60 854.43,105.25 986.00,222.00" stroke="#a38af1" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline class="series-curve" points="65.00,222.00 196.57,221.47 328.14,221.47 459.71,219.36 591.29,215.13 722.86,192.94 854.43,198.23 986.00,216.19" stroke="#53c7c0" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline class="series-curve" points="65.00,222.00 196.57,221.47 328.14,220.41 459.71,220.94 591.29,221.47 722.86,220.41 854.43,219.89 986.00,222.00" stroke="#cd97da" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline class="series-curve" points="65.00,222.00 196.57,222.00 328.14,222.00 459.71,221.47 591.29,220.94 722.86,222.00 854.43,220.94 986.00,222.00" stroke="#69a5e8" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline class="series-curve" points="65.00,222.00 196.57,222.00 328.14,222.00 459.71,222.00 591.29,222.00 722.86,222.00 854.43,221.47 986.00,222.00" stroke="#dfb675" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="65" y="237" font-size="11" text-anchor="start" fill="#a0a9c2">Nov 21</text>
+<text x="196.571" y="237" font-size="11" text-anchor="middle" fill="#a0a9c2">Nov 22</text>
+<text x="328.143" y="237" font-size="11" text-anchor="middle" fill="#a0a9c2">Nov 23</text>
+<text x="459.714" y="237" font-size="11" text-anchor="middle" fill="#a0a9c2">Nov 24</text>
+<text x="591.286" y="237" font-size="11" text-anchor="middle" fill="#a0a9c2">Nov 25</text>
+<text x="722.857" y="237" font-size="11" text-anchor="middle" fill="#a0a9c2">Nov 26</text>
+<text x="854.429" y="237" font-size="11" text-anchor="middle" fill="#a0a9c2">Nov 27</text>
+<text x="986" y="237" font-size="11" text-anchor="end" fill="#a0a9c2">Nov 28</text>
+<g class="selected-range">
+<path d="M9 246.00H1001" stroke="#303549"/>
+<text x="22" y="266" font-size="12" text-anchor="start" fill="#a0a9c2">Selected range</text>
+<circle cx="123" cy="262" r="3" fill="#a38af1"/>
+<text x="134" y="266" font-size="12" text-anchor="start" fill="#afb6cc">gpt-6.2-astra</text>
+<text x="222.2" y="266" font-size="12" text-anchor="start" fill="#bfaef5" font-weight="650">2.66K</text>
+<circle cx="272.7" cy="262" r="3" fill="#53c7c0"/>
+<text x="283.7" y="266" font-size="12" text-anchor="start" fill="#afb6cc">gpt-6.2-sol</text>
+<text x="359.1" y="266" font-size="12" text-anchor="start" fill="#8cd5d5" font-weight="650">1.45K</text>
+<circle cx="409.6" cy="262" r="3" fill="#cd97da"/>
+<text x="420.6" y="266" font-size="12" text-anchor="start" fill="#afb6cc">gpt-6.1-terra</text>
+<text x="508.8" y="266" font-size="12" text-anchor="start" fill="#dab7e6" font-weight="650">207</text>
+<circle cx="545.1" cy="262" r="3" fill="#69a5e8"/>
+<text x="556.1" y="266" font-size="12" text-anchor="start" fill="#afb6cc">gpt-6-luna</text>
+<text x="625.1" y="266" font-size="12" text-anchor="start" fill="#9ac0ef" font-weight="650">82</text>
+<circle cx="654.3" cy="262" r="3" fill="#dfb675"/>
+<text x="665.3" y="266" font-size="12" text-anchor="start" fill="#afb6cc">codex-auto-review</text>
+<text x="779.1" y="266" font-size="12" text-anchor="start" fill="#e5cba5" font-weight="650">15</text>
+</g>
+</g>
+<g id="token-usage-share" transform="translate(32 769)">
+<title>Token usage by model</title>
+<desc>Example tokens and shares for the selected time range.</desc>
+<rect width="660" height="282" rx="13" fill="#1a1e30" stroke="#2c3145"/>
+<text x="22" y="28" font-size="15" text-anchor="start" fill="#f1effb" font-weight="650">Token usage by model</text>
+<g fill="none" stroke-width="28" transform="rotate(-90 144 141)">
+  <circle cx="144" cy="141" r="78" stroke="#a38af1" stroke-dasharray="248.0448 242.0437" stroke-dashoffset="0.0000"/>
+  <circle cx="144" cy="141" r="78" stroke="#53c7c0" stroke-dasharray="180.0325 310.0560" stroke-dashoffset="-248.0448"/>
+  <circle cx="144" cy="141" r="78" stroke="#cd97da" stroke-dasharray="42.0076 448.0809" stroke-dashoffset="-428.0773"/>
+  <circle cx="144" cy="141" r="78" stroke="#69a5e8" stroke-dasharray="15.0027 475.0857" stroke-dashoffset="-470.0848"/>
+  <circle cx="144" cy="141" r="78" stroke="#dfb675" stroke-dasharray="5.0009 485.0876" stroke-dashoffset="-485.0876"/>
+</g>
+<text x="144" y="144" font-size="25" text-anchor="middle" fill="#f1effb" font-weight="650">49.00M</text>
+<text x="144" y="161" font-size="12" text-anchor="middle" fill="#a0a9c2">Tokens</text>
+<circle cx="282" cy="73" r="4" fill="#a38af1"/>
+<text x="294" y="77" font-size="13" text-anchor="start" fill="#afb6cc">gpt-6.2-astra</text>
+<text x="568" y="77" font-size="13" text-anchor="end" fill="#e1e3ed" font-weight="650">24.80M</text>
+<text x="638" y="77" font-size="13" text-anchor="end" fill="#bfaef5">50.61%</text>
+<path d="M278 90.00H638" stroke="#303549"/>
+<circle cx="282" cy="107" r="4" fill="#53c7c0"/>
+<text x="294" y="111" font-size="13" text-anchor="start" fill="#afb6cc">gpt-6.2-sol</text>
+<text x="568" y="111" font-size="13" text-anchor="end" fill="#e1e3ed" font-weight="650">18.00M</text>
+<text x="638" y="111" font-size="13" text-anchor="end" fill="#8cd5d5">36.73%</text>
+<path d="M278 124.00H638" stroke="#303549"/>
+<circle cx="282" cy="141" r="4" fill="#cd97da"/>
+<text x="294" y="145" font-size="13" text-anchor="start" fill="#afb6cc">gpt-6.1-terra</text>
+<text x="568" y="145" font-size="13" text-anchor="end" fill="#e1e3ed" font-weight="650">4.20M</text>
+<text x="638" y="145" font-size="13" text-anchor="end" fill="#dab7e6">8.57%</text>
+<path d="M278 158.00H638" stroke="#303549"/>
+<circle cx="282" cy="175" r="4" fill="#69a5e8"/>
+<text x="294" y="179" font-size="13" text-anchor="start" fill="#afb6cc">gpt-6-luna</text>
+<text x="568" y="179" font-size="13" text-anchor="end" fill="#e1e3ed" font-weight="650">1.50M</text>
+<text x="638" y="179" font-size="13" text-anchor="end" fill="#9ac0ef">3.06%</text>
+<path d="M278 192.00H638" stroke="#303549"/>
+<circle cx="282" cy="209" r="4" fill="#dfb675"/>
+<text x="294" y="213" font-size="13" text-anchor="start" fill="#afb6cc">codex-auto-review</text>
+<text x="568" y="213" font-size="13" text-anchor="end" fill="#e1e3ed" font-weight="650">500.00K</text>
+<text x="638" y="213" font-size="13" text-anchor="end" fill="#e5cba5">1.02%</text>
+<path d="M9 247.00H651" stroke="#303549"/>
+<text x="22" y="268" font-size="12" text-anchor="start" fill="#a0a9c2">49.00M tokens</text>
+</g>
+<g id="token-usage-trend" transform="translate(710 769)">
+<title>Token usage over time</title>
+<rect width="1010" height="282" rx="13" fill="#1a1e30" stroke="#2c3145"/>
+<text x="22" y="28" font-size="15" text-anchor="start" fill="#f1effb" font-weight="650">Token usage over time</text>
+<rect x="892" y="11" width="96" height="25" rx="6" fill="#282d42"/>
+<text x="940" y="27.5" font-size="11" text-anchor="middle" fill="#afb6cc">Interval · 1 day</text>
+<g class="series-toggle" transform="translate(22 44)">
+  <rect width="108" height="24" rx="5" fill="#222639" stroke="#373d53"/>
+  <rect x="8" y="6" width="12" height="12" rx="2" fill="#a38af1"/>
+  <path d="M11 12l2 2 4 -4" stroke="#201a36" stroke-width="1.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="25" y="16" font-size="11.5" text-anchor="start" fill="#afb6cc">gpt-6.2-astra</text>
+</g>
+<g class="series-toggle" transform="translate(138 44)">
+  <rect width="94" height="24" rx="5" fill="#222639" stroke="#373d53"/>
+  <rect x="8" y="6" width="12" height="12" rx="2" fill="#53c7c0"/>
+  <path d="M11 12l2 2 4 -4" stroke="#201a36" stroke-width="1.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="25" y="16" font-size="11.5" text-anchor="start" fill="#afb6cc">gpt-6.2-sol</text>
+</g>
+<g class="series-toggle" transform="translate(240 44)">
+  <rect width="106" height="24" rx="5" fill="#222639" stroke="#373d53"/>
+  <rect x="8" y="6" width="12" height="12" rx="2" fill="#cd97da"/>
+  <path d="M11 12l2 2 4 -4" stroke="#201a36" stroke-width="1.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="25" y="16" font-size="11.5" text-anchor="start" fill="#afb6cc">gpt-6.1-terra</text>
+</g>
+<g class="series-toggle" transform="translate(354 44)">
+  <rect width="92" height="24" rx="5" fill="#222639" stroke="#373d53"/>
+  <rect x="8" y="6" width="12" height="12" rx="2" fill="#69a5e8"/>
+  <path d="M11 12l2 2 4 -4" stroke="#201a36" stroke-width="1.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="25" y="16" font-size="11.5" text-anchor="start" fill="#afb6cc">gpt-6-luna</text>
+</g>
+<g class="series-toggle" transform="translate(454 44)">
+  <rect width="139" height="24" rx="5" fill="#222639" stroke="#373d53"/>
+  <rect x="8" y="6" width="12" height="12" rx="2" fill="#dfb675"/>
+  <path d="M11 12l2 2 4 -4" stroke="#201a36" stroke-width="1.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="25" y="16" font-size="11.5" text-anchor="start" fill="#afb6cc">codex-auto-review</text>
+</g>
+<path d="M65 222.00H986" stroke="#303549"/>
+<text x="58" y="225.5" font-size="11" text-anchor="end" fill="#a0a9c2">0</text>
+<path d="M65 187.00H986" stroke="#303549"/>
+<text x="58" y="190.5" font-size="11" text-anchor="end" fill="#a0a9c2">5.00M</text>
+<path d="M65 152.00H986" stroke="#303549"/>
+<text x="58" y="155.5" font-size="11" text-anchor="end" fill="#a0a9c2">10.00M</text>
+<path d="M65 117.00H986" stroke="#303549"/>
+<text x="58" y="120.5" font-size="11" text-anchor="end" fill="#a0a9c2">15.00M</text>
+<path d="M65 82.00H986" stroke="#303549"/>
+<text x="58" y="85.5" font-size="11" text-anchor="end" fill="#a0a9c2">20.00M</text>
+<polyline class="series-curve" points="459.71,218.50 591.29,211.50 722.86,194.00 854.43,90.40" stroke="#a38af1" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline class="series-curve" points="196.57,220.60 328.14,219.90 459.71,212.20 591.29,203.10 722.86,164.60 854.43,191.90 986.00,215.70" stroke="#53c7c0" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline class="series-curve" points="196.57,221.30 328.14,216.40 459.71,217.10 591.29,220.60 722.86,214.30 854.43,212.90" stroke="#cd97da" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline class="series-curve" points="459.71,220.60 591.29,219.20" stroke="#69a5e8" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="854.43" cy="215.70" r="2.6" fill="#69a5e8"/>
+<circle cx="854.43" cy="218.50" r="2.6" fill="#dfb675"/>
+<text x="65" y="237" font-size="11" text-anchor="start" fill="#a0a9c2">Nov 21</text>
+<text x="196.574" y="237" font-size="11" text-anchor="middle" fill="#a0a9c2">Nov 22</text>
+<text x="328.139" y="237" font-size="11" text-anchor="middle" fill="#a0a9c2">Nov 23</text>
+<text x="459.713" y="237" font-size="11" text-anchor="middle" fill="#a0a9c2">Nov 24</text>
+<text x="591.287" y="237" font-size="11" text-anchor="middle" fill="#a0a9c2">Nov 25</text>
+<text x="722.861" y="237" font-size="11" text-anchor="middle" fill="#a0a9c2">Nov 26</text>
+<text x="854.426" y="237" font-size="11" text-anchor="middle" fill="#a0a9c2">Nov 27</text>
+<text x="986" y="237" font-size="11" text-anchor="end" fill="#a0a9c2">Nov 28</text>
+<g class="selected-range">
+<path d="M9 246.00H1001" stroke="#303549"/>
+<text x="22" y="266" font-size="12" text-anchor="start" fill="#a0a9c2">Selected range</text>
+<circle cx="123" cy="262" r="3" fill="#a38af1"/>
+<text x="134" y="266" font-size="12" text-anchor="start" fill="#afb6cc">gpt-6.2-astra</text>
+<text x="222.2" y="266" font-size="12" text-anchor="start" fill="#bfaef5" font-weight="650">24.80M</text>
+<circle cx="279.8" cy="262" r="3" fill="#53c7c0"/>
+<text x="290.8" y="266" font-size="12" text-anchor="start" fill="#afb6cc">gpt-6.2-sol</text>
+<text x="366.2" y="266" font-size="12" text-anchor="start" fill="#8cd5d5" font-weight="650">18.00M</text>
+<circle cx="423.8" cy="262" r="3" fill="#cd97da"/>
+<text x="434.8" y="266" font-size="12" text-anchor="start" fill="#afb6cc">gpt-6.1-terra</text>
+<text x="523" y="266" font-size="12" text-anchor="start" fill="#dab7e6" font-weight="650">4.20M</text>
+<circle cx="573.5" cy="262" r="3" fill="#69a5e8"/>
+<text x="584.5" y="266" font-size="12" text-anchor="start" fill="#afb6cc">gpt-6-luna</text>
+<text x="653.5" y="266" font-size="12" text-anchor="start" fill="#9ac0ef" font-weight="650">1.50M</text>
+<circle cx="704" cy="262" r="3" fill="#dfb675"/>
+<text x="715" y="266" font-size="12" text-anchor="start" fill="#afb6cc">codex-auto-review</text>
+<text x="828.8" y="266" font-size="12" text-anchor="start" fill="#e5cba5" font-weight="650">500.00K</text>
+</g>
+</g>
+<g id="cache-hit-rate-over-time" transform="translate(32 1069)">
+  <title>Cache hit rate over time</title>
+  <desc>Example cache hit rates by model across the selected time range.</desc>
+  <rect width="1688" height="282" rx="13" fill="#1a1e30" stroke="#2c3145"/>
+  <text x="22" y="28" font-size="15" text-anchor="start" fill="#f1effb" font-weight="650">Cache hit rate over time</text>
+  <rect x="1570" y="11" width="96" height="25" rx="6" fill="#282d42"/>
+  <text x="1618" y="27.5" font-size="11" text-anchor="middle" fill="#afb6cc">Interval · 1 day</text>
+  <g class="series-toggle" transform="translate(22 44)">
+    <rect width="108" height="24" rx="5" fill="#222639" stroke="#373d53"/>
+    <rect x="8" y="6" width="12" height="12" rx="2" fill="#a38af1"/>
+    <path d="M11 12l2 2 4 -4" stroke="#201a36" stroke-width="1.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+    <text x="25" y="16" font-size="11.5" text-anchor="start" fill="#afb6cc">gpt-6.2-astra</text>
+  </g>
+  <g class="series-toggle" transform="translate(138 44)">
+    <rect width="94" height="24" rx="5" fill="#222639" stroke="#373d53"/>
+    <rect x="8" y="6" width="12" height="12" rx="2" fill="#53c7c0"/>
+    <path d="M11 12l2 2 4 -4" stroke="#201a36" stroke-width="1.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+    <text x="25" y="16" font-size="11.5" text-anchor="start" fill="#afb6cc">gpt-6.2-sol</text>
+  </g>
+  <g class="series-toggle" transform="translate(240 44)">
+    <rect width="106" height="24" rx="5" fill="#222639" stroke="#373d53"/>
+    <rect x="8" y="6" width="12" height="12" rx="2" fill="#cd97da"/>
+    <path d="M11 12l2 2 4 -4" stroke="#201a36" stroke-width="1.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+    <text x="25" y="16" font-size="11.5" text-anchor="start" fill="#afb6cc">gpt-6.1-terra</text>
+  </g>
+  <g class="series-toggle" transform="translate(354 44)">
+    <rect width="92" height="24" rx="5" fill="#222639" stroke="#373d53"/>
+    <rect x="8" y="6" width="12" height="12" rx="2" fill="#69a5e8"/>
+    <path d="M11 12l2 2 4 -4" stroke="#201a36" stroke-width="1.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+    <text x="25" y="16" font-size="11.5" text-anchor="start" fill="#afb6cc">gpt-6-luna</text>
+  </g>
+  <g class="series-toggle" transform="translate(454 44)">
+    <rect width="139" height="24" rx="5" fill="#222639" stroke="#373d53"/>
+    <rect x="8" y="6" width="12" height="12" rx="2" fill="#dfb675"/>
+    <path d="M11 12l2 2 4 -4" stroke="#201a36" stroke-width="1.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+    <text x="25" y="16" font-size="11.5" text-anchor="start" fill="#afb6cc">codex-auto-review</text>
+  </g>
+  <path d="M65 222.00H1664" stroke="#303549"/>
+  <text x="58" y="225.5" font-size="11" text-anchor="end" fill="#a0a9c2">0%</text>
+  <path d="M65 187.00H1664" stroke="#303549"/>
+  <text x="58" y="190.5" font-size="11" text-anchor="end" fill="#a0a9c2">25%</text>
+  <path d="M65 152.00H1664" stroke="#303549"/>
+  <text x="58" y="155.5" font-size="11" text-anchor="end" fill="#a0a9c2">50%</text>
+  <path d="M65 117.00H1664" stroke="#303549"/>
+  <text x="58" y="120.5" font-size="11" text-anchor="end" fill="#a0a9c2">75%</text>
+  <path d="M65 82.00H1664" stroke="#303549"/>
+  <text x="58" y="85.5" font-size="11" text-anchor="end" fill="#a0a9c2">100%</text>
+  <polyline class="series-curve" points="750.29,96.70 978.71,89.00 1207.14,84.10 1435.57,83.12" stroke="#a38af1" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  <polyline class="series-curve" points="293.43,132.40 521.86,104.40 750.29,100.20 978.71,90.40 1207.14,86.20 1435.57,89.00 1664.00,108.60" stroke="#53c7c0" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  <polyline class="series-curve" points="293.43,175.80 521.86,145.00 750.29,136.60 978.71,161.80 1207.14,118.40 1435.57,129.60" stroke="#cd97da" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  <polyline class="series-curve" points="750.29,222.00 978.71,177.20" stroke="#69a5e8" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="1435.57" cy="140.80" r="2.6" fill="#69a5e8"/>
+  <circle cx="1435.57" cy="160.40" r="2.6" fill="#dfb675"/>
+  <text x="65" y="237" font-size="11" text-anchor="start" fill="#a0a9c2">Nov 21</text>
+  <text x="293.433" y="237" font-size="11" text-anchor="middle" fill="#a0a9c2">Nov 22</text>
+  <text x="521.85" y="237" font-size="11" text-anchor="middle" fill="#a0a9c2">Nov 23</text>
+  <text x="750.283" y="237" font-size="11" text-anchor="middle" fill="#a0a9c2">Nov 24</text>
+  <text x="978.717" y="237" font-size="11" text-anchor="middle" fill="#a0a9c2">Nov 25</text>
+  <text x="1207.15" y="237" font-size="11" text-anchor="middle" fill="#a0a9c2">Nov 26</text>
+  <text x="1435.57" y="237" font-size="11" text-anchor="middle" fill="#a0a9c2">Nov 27</text>
+  <text x="1664" y="237" font-size="11" text-anchor="end" fill="#a0a9c2">Nov 28</text>
+  <g class="selected-range">
+    <path d="M9 246.00H1679" stroke="#303549"/>
+    <text x="22" y="266" font-size="12" text-anchor="start" fill="#a0a9c2">Selected range</text>
+    <circle cx="123" cy="262" r="3" fill="#a38af1"/>
+    <text x="134" y="266" font-size="12" text-anchor="start" fill="#afb6cc">gpt-6.2-astra</text>
+    <text x="222.2" y="266" font-size="12" text-anchor="start" fill="#bfaef5" font-weight="650">98.64%</text>
+    <circle cx="288.8" cy="262" r="3" fill="#53c7c0"/>
+    <text x="299.8" y="266" font-size="12" text-anchor="start" fill="#afb6cc">gpt-6.2-sol</text>
+    <text x="375.2" y="266" font-size="12" text-anchor="start" fill="#8cd5d5" font-weight="650">93.91%</text>
+    <circle cx="441.8" cy="262" r="3" fill="#cd97da"/>
+    <text x="452.8" y="266" font-size="12" text-anchor="start" fill="#afb6cc">gpt-6.1-terra</text>
+    <text x="541" y="266" font-size="12" text-anchor="start" fill="#dab7e6" font-weight="650">63.29%</text>
+    <circle cx="600.5" cy="262" r="3" fill="#69a5e8"/>
+    <text x="611.5" y="266" font-size="12" text-anchor="start" fill="#afb6cc">gpt-6-luna</text>
+    <text x="680.5" y="266" font-size="12" text-anchor="start" fill="#9ac0ef" font-weight="650">43.33%</text>
+    <circle cx="740" cy="262" r="3" fill="#dfb675"/>
+    <text x="751" y="266" font-size="12" text-anchor="start" fill="#afb6cc">codex-auto-review</text>
+    <text x="864.8" y="266" font-size="12" text-anchor="start" fill="#e5cba5" font-weight="650">44.00%</text>
+  </g>
+</g>
+</g></svg>

@@ -299,16 +299,91 @@ pub(super) fn error(html: &mut String, message: &str) {
     html.push_str("</p>");
 }
 
-pub(super) fn grouped_requests_chart(html: &mut String, series: &str) {
-    write!(html, r#"<section class="results chart-card grouped-chart" id="grouped-chart" aria-labelledby="grouped-chart-heading" data-series="{}">
-        <header class="results-header"><h2 data-i18n id="grouped-chart-heading">Requests over time</h2>
+pub(super) fn grouped_request_charts(html: &mut String, title: &str, series: &str) {
+    write!(
+        html,
+        r#"<section class="grouped-charts" id="grouped-request-charts" data-series="{}">"#,
+        escape(series)
+    )
+    .unwrap();
+    grouped_share_chart(
+        html,
+        "grouped-request-share",
+        title,
+        "Share of requests",
+        "grouped-chart",
+    );
+    grouped_line_chart(
+        html,
+        "grouped-chart",
+        "Requests over time",
+        "Visible request lines",
+    );
+    html.push_str(r#"</section><noscript><p class="message" data-i18n>Enable JavaScript to view the chart.</p></noscript>
+      <script defer src="/grouped-chart.js"></script>"#);
+}
+
+pub(super) fn grouped_token_charts(html: &mut String, title: &str, series: &str) {
+    write!(
+        html,
+        r#"<section class="grouped-charts" id="grouped-token-charts" data-series="{}">"#,
+        escape(series)
+    )
+    .unwrap();
+    grouped_share_chart(
+        html,
+        "grouped-token-share",
+        title,
+        "Token shares",
+        "grouped-token-trend",
+    );
+    grouped_line_chart(
+        html,
+        "grouped-token-trend",
+        "Token usage over time",
+        "Visible token lines",
+    );
+    html.push_str("</section>");
+}
+
+pub(super) fn model_cache_chart(html: &mut String, series: &str) {
+    write!(
+        html,
+        r#"<section id="model-cache-chart" data-series="{}">"#,
+        escape(series),
+    )
+    .unwrap();
+    grouped_line_chart(
+        html,
+        "model-cache-trend",
+        "Cache hit rate over time",
+        "Visible cache hit rate lines",
+    );
+    html.push_str("</section>");
+}
+
+fn grouped_share_chart(html: &mut String, id: &str, title: &str, legend: &str, trend_id: &str) {
+    write!(html, r#"<article class="results chart-card share-chart" id="{id}" aria-labelledby="{id}-heading">
+        <header class="results-header"><h2 data-i18n id="{id}-heading">{title}</h2></header>
+        <div class="chart-body pie-body">
+          <canvas data-i18n-attrs="aria-label" role="img" tabindex="0" aria-label="{title}" aria-describedby="{trend_id}-instructions"></canvas>
+          <div data-i18n-attrs="aria-label" class="pie-legend" role="group" aria-label="{legend}"></div>
+          <p class="chart-empty empty-state" hidden></p>
+        </div>
+        <footer class="chart-footer"><output class="chart-readout" aria-live="off"></output></footer>
+      </article>"#).unwrap();
+}
+
+fn grouped_line_chart(html: &mut String, id: &str, title: &str, legend: &str) {
+    write!(html, r#"<article class="results chart-card grouped-chart" id="{id}" aria-labelledby="{id}-heading">
+        <header class="results-header"><h2 data-i18n id="{id}-heading">{title}</h2>
           <span class="chart-scale"><span data-i18n>Interval</span> · <strong class="chart-interval"></strong></span></header>
-        <fieldset class="chart-toggles" hidden><legend data-i18n class="chart-sr-only">Visible request lines</legend></fieldset>
-        <p data-i18n id="grouped-chart-instructions" class="chart-sr-only">Use the left and right arrow keys to inspect individual values.</p>
-        <div class="chart-body"><canvas role="img" tabindex="0" aria-labelledby="grouped-chart-heading" aria-describedby="grouped-chart-instructions"></canvas>
-          <p class="chart-empty empty-state" data-i18n hidden>No requests match this time range.</p></div>
-      </section><noscript><p class="message" data-i18n>Enable JavaScript to view the chart.</p></noscript>
-      <script defer src="/grouped-chart.js"></script>"#, escape(series)).unwrap();
+        <fieldset class="chart-toggles chart-series-toggles" hidden><legend data-i18n class="chart-sr-only">{legend}</legend></fieldset>
+        <p data-i18n id="{id}-instructions" class="chart-sr-only">Use the left and right arrow keys to inspect individual values.</p>
+        <div class="chart-body"><canvas role="img" tabindex="0" aria-labelledby="{id}-heading" aria-describedby="{id}-instructions"></canvas>
+          <p class="chart-empty empty-state" hidden></p></div>
+        <footer class="chart-footer"><output class="chart-readout" aria-live="off"></output></footer>
+      </article>"#).unwrap();
 }
 
 pub(super) fn usage_chart(html: &mut String, series: &str) {
@@ -316,7 +391,7 @@ pub(super) fn usage_chart(html: &mut String, series: &str) {
         html,
         r#"<section data-i18n-attrs="aria-label" id="usage-chart" class="usage-charts" aria-label="Usage charts" data-series="{}">
         <p data-i18n id="chart-instructions" class="chart-sr-only">Use the left and right arrow keys to inspect individual values.</p>
-        <article class="results chart-card" data-chart="distribution" aria-labelledby="distribution-heading">
+        <article class="results chart-card share-chart" data-chart="distribution" aria-labelledby="distribution-heading">
           <header class="results-header"><h2 data-i18n id="distribution-heading">Requests by model</h2></header>
           <div class="chart-body pie-body">
             <canvas data-i18n-attrs="aria-label" tabindex="0" role="img" aria-label="Request share by model" aria-describedby="chart-instructions"></canvas>

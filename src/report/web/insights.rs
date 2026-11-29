@@ -4,7 +4,7 @@ use super::{
     performance::{format_tps, format_ttft, tokens_per_second},
     snapshot_rowid, store,
     summary::Summary,
-    trend::{Trend, Usage, grouped_requests},
+    trend::{TimeBuckets, Trend, Usage, grouped_requests, grouped_usage},
 };
 use crate::report::{
     Prices,
@@ -127,8 +127,26 @@ async fn grouped(
             let logs = drill_down(db, search, criteria)?;
             let mut table = String::new();
             let total = breakdown(&mut table, db, group, criteria, logs)?;
-            let series = grouped_requests(db, criteria, group.dimension())?;
-            grouped_results(html, search, action, total, &table, &series);
+            let time = TimeBuckets::for_query(db, criteria)?;
+            let dimension = group.dimension();
+            let series = grouped_requests(db, criteria, &time, dimension)?;
+            let usage = grouped_usage(
+                db,
+                criteria,
+                &time,
+                dimension,
+                matches!(group, Group::Model),
+            )?;
+            grouped_results(html, search, action, total, &table);
+            let (request_title, token_title) = match group {
+                Group::Endpoint => ("Requests by endpoint", "Token usage by endpoint"),
+                _ => ("Requests by model", "Token usage by model"),
+            };
+            page::grouped_request_charts(html, request_title, &series);
+            page::grouped_token_charts(html, token_title, &usage.tokens);
+            if let Some(cache) = usage.cache {
+                page::model_cache_chart(html, &cache);
+            }
             Ok(())
         },
     )
@@ -199,29 +217,23 @@ pub(super) async fn outcomes(
             let logs = drill_down(db, search, criteria)?;
             let mut table = String::new();
             let total = outcomes_table(&mut table, db, criteria, logs)?;
-            let series = grouped_requests(db, criteria, "outcome")?;
-            grouped_results(html, search, "/outcomes", total, &table, &series);
+            let time = TimeBuckets::for_query(db, criteria)?;
+            let series = grouped_requests(db, criteria, &time, "outcome")?;
+            grouped_results(html, search, "/outcomes", total, &table);
+            page::grouped_request_charts(html, "Requests by outcome", &series);
             Ok(())
         },
     )
     .await
 }
 
-fn grouped_results(
-    html: &mut String,
-    search: &Search,
-    action: &str,
-    count: i64,
-    table: &str,
-    series: &str,
-) {
+fn grouped_results(html: &mut String, search: &Search, action: &str, count: i64, table: &str) {
     html.push_str(r#"<section class="results grouped-results"><header class="group-toolbar">"#);
     page::request_badge(html, i128::from(count));
     page::time_form(html, search, action);
     html.push_str("</header>");
     html.push_str(table);
     html.push_str("</section>");
-    page::grouped_requests_chart(html, series);
 }
 
 async fn show_filtered(

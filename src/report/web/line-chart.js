@@ -15,6 +15,25 @@ function compactChartCount(locale) {
   };
 }
 
+function cacheRateSeries(counts) {
+  let totalHits = 0n;
+  let totalInputs = 0n;
+  // Keep weighted percentages exact to the two decimals shown in the readout.
+  const rate = (hits, inputs) => (hits * 10_000n + inputs / 2n) / inputs;
+  const values = counts.map((pair) => {
+    if (!pair) return null;
+    const [hits, inputs] = pair;
+    if (hits === null || inputs === null) return null;
+    const numerator = BigInt(hits);
+    const denominator = BigInt(inputs);
+    if (denominator <= 0n) return null;
+    totalHits += numerator;
+    totalInputs += denominator;
+    return rate(numerator, denominator);
+  });
+  return { values, summary: totalInputs > 0n ? rate(totalHits, totalInputs) : null };
+}
+
 function tickScale(visible, rateChart) {
   if (rateChart) return { min: 0n, step: 2500n, count: 4 };
   let min = 0n;
@@ -72,8 +91,9 @@ function mountLineChart(card, {
     selection.className = "chart-selection";
     selection.textContent = t("Selected range");
     readout.replaceChildren(selection);
-    for (const { label, color, summary } of visible) {
+    for (const { label, color, summary, ink } of visible) {
       const stat = chartStat(label, labelOf(summary, true), color, showSwatches);
+      if (ink) stat.style.setProperty("--stat-ink", "var(" + ink + ")");
       stat.title = labelOf(summary, false);
       readout.append(stat);
     }
@@ -155,7 +175,7 @@ function mountLineChart(card, {
       context.setLineDash([]);
     }
 
-    for (const { color: themeColor, values, fill, lineWidth = 2, dash = [] } of visible) {
+    for (const { color: themeColor, values, fill, lineWidth = 2 } of visible) {
       const color = colorOf(themeColor);
       // Treat missing measurements as breaks. A solitary measurement remains visible as a dot.
       const path = new Path2D();
@@ -196,9 +216,7 @@ function mountLineChart(card, {
       context.lineWidth = lineWidth;
       context.lineJoin = "round";
       context.lineCap = "round";
-      context.setLineDash(dash);
       context.stroke(path);
-      context.setLineDash([]);
 
       context.fillStyle = color;
       for (const i of isolated) {

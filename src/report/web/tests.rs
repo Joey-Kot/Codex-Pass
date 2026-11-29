@@ -75,8 +75,15 @@ fn group_row<'a>(html: &'a str, category: &str) -> (String, Vec<&'a str>) {
 }
 
 fn grouped_chart_data(html: &str) -> serde_json::Value {
-    let (table, chart) = html.split_once(r#"id="grouped-chart""#).unwrap();
-    assert!(table.contains("</table>"), "chart should follow the table");
+    let (table, charts) = html.split_once(r#"id="grouped-request-charts""#).unwrap();
+    assert!(table.contains("</table>"), "charts should follow the table");
+    let (_, share) = charts.split_once(r#"id="grouped-request-share""#).unwrap();
+    let (_, trend) = share.split_once(r#"id="grouped-chart""#).unwrap();
+    assert!(trend.contains("Requests over time"));
+    chart_data(charts)
+}
+
+fn chart_data(chart: &str) -> serde_json::Value {
     let encoded = chart
         .split_once(r#"data-series=""#)
         .unwrap()
@@ -185,14 +192,22 @@ async fn grouped_time_filters_count_outcomes_and_keep_the_drill_down_stable() {
     let app = router(Some(directory.path().into()), None);
     let mut drill_links = Vec::new();
     let query = "?time=custom&from=2026-11-27+12:34:56&to=2026-11-27T12:34:56";
-    for (path, category, other) in [
-        ("/models", model, "other model"),
-        ("/endpoints", endpoint, "other endpoint"),
+    for (path, category, other, title) in [
+        ("/models", model, "other model", "Requests by model"),
+        (
+            "/endpoints",
+            endpoint,
+            "other endpoint",
+            "Requests by endpoint",
+        ),
     ] {
         let (status, _, html) = get(&app, &format!("{path}{query}"), "localhost").await;
         assert_eq!(status, StatusCode::OK);
         let (href, counts) = group_row(&html, category);
         assert_eq!(counts, ["4", "1", "1", "1", "1", "50.00%"]);
+        assert!(html.contains(&format!(
+            r#"id="grouped-request-share-heading">{title}</h2>"#
+        )));
         let chart = grouped_chart_data(&html);
         assert_eq!(chart["buckets"].as_array().unwrap().len(), 1);
         assert_eq!(
@@ -233,8 +248,10 @@ async fn grouped_time_filters_count_outcomes_and_keep_the_drill_down_stable() {
     let (status, _, all) = get(&app, "/outcomes", "localhost").await;
     assert_eq!(status, StatusCode::OK);
     assert!(all.contains(r#"value="" selected>All time</option>"#));
+    assert!(!all.contains(r#"id="grouped-token-charts""#));
     let (status, _, filtered) = get(&app, &format!("/outcomes{query}"), "localhost").await;
     assert_eq!(status, StatusCode::OK);
+    assert!(filtered.contains(r#"id="grouped-request-share-heading">Requests by outcome</h2>"#));
     let (href, counts) = group_row(&filtered, "Succeeded");
     assert_eq!(counts, ["3", "50.00%", "2026-11-27 12:34:56"]);
     assert_eq!(
@@ -255,6 +272,133 @@ async fn grouped_time_filters_count_outcomes_and_keep_the_drill_down_stable() {
     let (status, _, logs) = get(&app, &href, "localhost").await;
     assert_eq!(status, StatusCode::OK);
     assert!(logs.contains(">3 requests</span>") && !logs.contains("Request ID later-write"));
+}
+
+#[tokio::test]
+async fn grouped_token_charts_sum_reported_usage_within_the_selected_time_buckets() {
+    let directory = tempfile::tempdir().unwrap();
+    let db = store::connection(directory.path(), true).unwrap();
+    let start = Local
+        .with_ymd_and_hms(2026, 11, 27, 12, 34, 56)
+        .single()
+        .unwrap()
+        .timestamp_millis();
+    let model = "model <A&B>";
+    let endpoint = "codex/responses";
+    for (offset, name, route, input, output) in [
+        (-1, Some(model), endpoint, Some(1), Some(1)),
+        (0, Some(model), endpoint, Some(i64::MAX), Some(i64::MAX)),
+        (300, Some(model), "v1/responses", Some(10), None),
+        (1100, None, endpoint, None, Some(5)),
+        (2000, Some(model), endpoint, None, None),
+        (2600, Some("unreported"), "unreported", None, None),
+        (3000, Some("zero"), "zero", Some(0), Some(0)),
+        (3999, Some(model), "v1/responses", Some(2), None),
+        (4000, Some(model), endpoint, Some(1), Some(1)),
+    ] {
+        db.execute(
+            "INSERT INTO request_logs(request_id, started_at_ms, model, endpoint, outcome,
+                input_tokens, output_tokens, cache_read_tokens, reasoning_tokens)
+             VALUES (?, ?, ?, ?, 'success', ?, ?, ?, ?)",
+            rusqlite::params![
+                offset.to_string(),
+                start + offset,
+                name,
+                route,
+                input,
+                output,
+                input.map(|n| n.min(100)),
+                output.map(|n| n.min(20)),
+            ],
+        )
+        .unwrap();
+    }
+    let app = router(Some(directory.path().into()), None);
+    let query = "?time=custom&from=2026-11-27T12:34:56&to=2026-11-27T12:34:59";
+    for (path, title, expected) in [
+        (
+            "/models",
+            "Token usage by model",
+            serde_json::json!([
+                {"name": model, "total": "18446744073709551626", "points": {"0": "18446744073709551624", "3": "2"}},
+                {"name": "(unknown)", "total": "5", "points": {"1": "5"}},
+                {"name": "zero", "total": "0", "points": {"3": "0"}}
+            ]),
+        ),
+        (
+            "/endpoints",
+            "Token usage by endpoint",
+            serde_json::json!([
+                {"name": endpoint, "total": "18446744073709551619", "points": {"0": "18446744073709551614", "1": "5"}},
+                {"name": "v1/responses", "total": "12", "points": {"0": "10", "3": "2"}},
+                {"name": "zero", "total": "0", "points": {"3": "0"}}
+            ]),
+        ),
+    ] {
+        let (status, _, html) = get(&app, &format!("{path}{query}"), "localhost").await;
+        assert_eq!(status, StatusCode::OK);
+        let (requests, tokens) = html.split_once(r#"id="grouped-token-charts""#).unwrap();
+        assert_eq!(
+            grouped_chart_data(requests)["buckets"]
+                .as_array()
+                .unwrap()
+                .len(),
+            4
+        );
+        assert!(tokens.find(title).unwrap() < tokens.find("Token usage over time").unwrap());
+        assert_eq!(chart_data(tokens), expected, "{path}");
+    }
+}
+
+#[tokio::test]
+async fn model_cache_trend_groups_valid_input_and_cache_pairs_in_the_filtered_buckets() {
+    let directory = tempfile::tempdir().unwrap();
+    let db = store::connection(directory.path(), true).unwrap();
+    let start = Local
+        .with_ymd_and_hms(2026, 11, 27, 12, 34, 56)
+        .single()
+        .unwrap()
+        .timestamp_millis();
+    let model = "model <A&B>";
+    for (offset, name, input, cache) in [
+        (-1, Some(model), Some(100), Some(100)),
+        (0, Some(model), Some(100), Some(50)),
+        (500, Some(model), Some(900), Some(900)),
+        (700, Some(model), Some(100), None),
+        (999, Some(model), None, Some(9)),
+        (1000, Some(model), Some(20), Some(21)),
+        (1200, Some(model), Some(0), Some(0)),
+        (2000, Some(model), Some(20), Some(0)),
+        (3100, Some("unreported"), Some(100), None),
+        (3500, None, Some(i64::MAX), Some(0)),
+        (3999, None, Some(i64::MAX), Some(i64::MAX)),
+        (4000, None, Some(100), Some(100)),
+    ] {
+        db.execute(
+            "INSERT INTO request_logs(request_id, started_at_ms, model, endpoint, outcome,
+                input_tokens, cache_read_tokens)
+             VALUES (?, ?, ?, 'codex/responses', 'success', ?, ?)",
+            rusqlite::params![offset.to_string(), start + offset, name, input, cache],
+        )
+        .unwrap();
+    }
+    let app = router(Some(directory.path().into()), None);
+    let query = "?time=custom&from=2026-11-27T12:34:56&to=2026-11-27T12:34:59";
+    let (status, _, html) = get(&app, &format!("/models{query}"), "localhost").await;
+    assert_eq!(status, StatusCode::OK);
+    let (previous, chart) = html.split_once(r#"id="model-cache-chart""#).unwrap();
+    assert!(previous.contains(r#"id="grouped-token-trend""#));
+    assert!(chart.contains("Cache hit rate over time"));
+    assert_eq!(
+        chart_data(chart),
+        serde_json::json!([
+            {"name": "(unknown)", "points": {"3": ["9223372036854775807", "18446744073709551614"]}},
+            {"name": model, "points": {"0": ["950", "1000"], "2": ["0", "20"]}}
+        ])
+    );
+    let (status, _, html) = get(&app, &format!("/endpoints{query}"), "localhost").await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(!html.contains(r#"id="model-cache-chart""#));
 }
 
 #[tokio::test]

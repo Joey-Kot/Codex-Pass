@@ -155,13 +155,34 @@ function bindChartPointer(canvas, inspect, clear, scrub = false) {
   });
 }
 
+function chartLabel(text) {
+  const label = document.createElement("span");
+  for (const [index, part] of text.split("/").entries()) {
+    if (index) label.append("/", document.createElement("wbr"));
+    label.append(part);
+  }
+  return label;
+}
+
+function chartLineToggle(legend, label, color, checked = true) {
+  const toggle = document.createElement("label");
+  toggle.className = "line-toggle";
+  toggle.style.setProperty("--series", "var(" + color + ")");
+  const box = document.createElement("input");
+  box.type = "checkbox";
+  box.checked = checked;
+  toggle.append(box, chartLabel(label));
+  legend.append(toggle);
+  return box;
+}
+
 function chartStat(label, value, color, showSwatch = true) {
   const stat = document.createElement("span");
   stat.className = "chart-stat";
+  if (color) stat.style.setProperty("--series", "var(" + color + ")");
   if (showSwatch && color) stat.append(chartSwatch(color));
-  const name = document.createElement("span");
+  const name = chartLabel(label);
   const count = document.createElement("strong");
-  name.textContent = label;
   count.textContent = value;
   stat.append(name, count);
   return stat;

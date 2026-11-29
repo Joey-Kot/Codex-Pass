@@ -1,4 +1,13 @@
-function mountUsagePie(card, models, compactCount) {
+const chartPaletteSize = 8;
+
+function chartSeriesColor(index) {
+  return "--chart-pie-" + (index + 1);
+}
+
+function mountSharePie(card, entries, {
+  metric, units, otherLabel, otherDetailsLabel, emptyMessage, summaryDetail,
+  compactCounts = true,
+}) {
   const canvas = card.querySelector("canvas");
   const legend = card.querySelector(".pie-legend");
   const readout = card.querySelector(".chart-readout");
@@ -6,44 +15,41 @@ function mountUsagePie(card, models, compactCount) {
   const context = canvas.getContext("2d");
   const { locale, t } = DashboardI18n;
   const integer = new Intl.NumberFormat(locale);
-  const percent = new Intl.NumberFormat(locale, { style: "percent", maximumFractionDigits: 2 });
+  const displayCount = compactCounts ? compactChartCount(locale) : integer.format;
+  const percent = new Intl.NumberFormat(locale, {
+    style: "percent", minimumFractionDigits: 2, maximumFractionDigits: 2,
+  });
+  const metricLabel = t(metric);
   const fullCircle = 2 * Math.PI;
   const startAngle = -Math.PI / 2;
-  const maxSlices = 8;
-  const entries = models.map(({ name, requests }) => ({
-    name,
-    count: BigInt(requests),
-  }));
+  const colors = new Map();
   const total = entries.reduce((sum, entry) => sum + entry.count, 0n);
   if (total === 0n) {
-    canvas.hidden = legend.hidden = readout.hidden = true;
-    empty.textContent = t("No requests match these filters.");
+    canvas.hidden = legend.hidden = true;
+    if (readout) readout.hidden = true;
+    empty.textContent = t(emptyMessage);
     empty.hidden = false;
-    return;
+    return colors;
   }
 
-  // The server sends models ranked by count. Keep small slices readable and
-  // retain the full breakdown for the models grouped in the final slice.
-  const remaining = entries.length > maxSlices ? entries.slice(maxSlices - 1) : [];
-  const slices = remaining.length ? entries.slice(0, maxSlices - 1) : entries.slice();
+  // Entries arrive ranked by count. Keep the full breakdown for the final slice.
+  const remaining = entries.length > chartPaletteSize ? entries.slice(chartPaletteSize - 1) : [];
+  const slices = entries.slice(0, entries.length - remaining.length).map(({ name, label, count, color, ink }, index) => {
+    const sliceColor = color ?? chartSeriesColor(index);
+    colors.set(name, sliceColor);
+    return { label, count, color: sliceColor, ink };
+  });
   if (remaining.length) {
     slices.push({
-      name: t("Other models"),
+      label: t(otherLabel),
       count: remaining.reduce((sum, entry) => sum + entry.count, 0n),
+      color: "--chart-pie-other",
     });
   }
   let cumulative = 0n;
-  const colors = new Map();
-  for (const [i, slice] of slices.entries()) {
+  for (const slice of slices) {
     cumulative += slice.count;
     slice.end = Number(cumulative) / Number(total) * fullCircle;
-    slice.color = remaining.length && i === slices.length - 1 ? "--chart-pie-other" : "--chart-pie-" + (i + 1);
-    colors.set(slice.name, slice.color);
-    if (slice.name === "(unknown)") slice.name = t("(unknown)");
-  }
-  for (const dot of document.querySelectorAll(".usage-results .model-dot")) {
-    const color = colors.get(dot.dataset.model);
-    if (color) dot.style.setProperty("--swatch", "var(" + color + ")");
   }
 
   function share(count) {
@@ -53,21 +59,22 @@ function mountUsagePie(card, models, compactCount) {
     return percent.format(Number(hundredths) / 10000);
   }
 
-  function requestCount(count, format = integer.format) {
-    return t(count === 1n ? "{n} request" : "{n} requests", { n: format(count) });
+  function formatCount(count, format = integer.format) {
+    return t(count === 1n ? units[0] : units[1], { n: format(count) });
   }
 
   function description(slice) {
-    return `${slice.name} · ${requestCount(slice.count)} · ${share(slice.count)}`;
+    return `${slice.label} · ${formatCount(slice.count)} · ${share(slice.count)}`;
   }
 
-  const modelsLabel = t(entries.length === 1 ? "{n} model" : "{n} models", { n: integer.format(entries.length) });
-  const summary = `${requestCount(total, compactCount)} · ${modelsLabel}`;
-  const exactSummary = `${requestCount(total)} · ${modelsLabel}`;
-  readout.textContent = summary;
-  readout.title = exactSummary;
-  readout.setAttribute("aria-label", exactSummary);
-  canvas.setAttribute("aria-label", t("Requests by model. {summary}", { summary: exactSummary }));
+  const summary = (format) => [formatCount(total, format), summaryDetail].filter(Boolean).join(" · ");
+  const exactSummary = summary();
+  if (readout) {
+    readout.textContent = summary(displayCount);
+    readout.title = exactSummary;
+    readout.setAttribute("aria-label", exactSummary);
+  }
+  canvas.setAttribute("aria-label", `${card.querySelector("h2").textContent} · ${exactSummary}`);
   const buttons = [];
   const tooltip = chartTooltip(card);
   let active = null;
@@ -86,7 +93,7 @@ function mountUsagePie(card, models, compactCount) {
     else {
       const slice = slices[index];
       buttons[index].setAttribute("aria-current", "true");
-      tooltip.show(slice.name, [[t("Requests"), integer.format(slice.count)], [t("Share"), share(slice.count)]], slice.color, announce);
+      tooltip.show(slice.label, [[metricLabel, integer.format(slice.count)], [t("Share"), share(slice.count)]], slice.color, announce);
       positionTooltip();
     }
     scheduleDraw();
@@ -103,15 +110,19 @@ function mountUsagePie(card, models, compactCount) {
     button.className = "pie-entry";
     button.setAttribute("aria-label", description(slice));
     button.style.setProperty("--series", "var(" + slice.color + ")");
+    if (slice.ink) button.style.setProperty("--legend-value", "var(" + slice.ink + ")");
     const swatch = chartSwatch(slice.color);
     swatch.classList.add("pie-swatch");
-    const name = document.createElement("span");
+    const name = chartLabel(slice.label);
     name.className = "pie-model";
-    name.textContent = slice.name;
+    const count = document.createElement("strong");
+    count.className = "pie-count";
+    count.textContent = displayCount(slice.count);
+    count.title = integer.format(slice.count);
     const value = document.createElement("span");
     value.className = "pie-value";
     value.textContent = share(slice.count);
-    button.append(swatch, name, value);
+    button.append(swatch, name, count, value);
     button.addEventListener("pointerenter", (event) => {
       if (event.pointerType !== "mouse") return;
       pointer = null;
@@ -137,26 +148,25 @@ function mountUsagePie(card, models, compactCount) {
     const details = document.createElement("details");
     details.className = "pie-other";
     const toggle = document.createElement("summary");
-    toggle.textContent = t("View {n} other models", { n: integer.format(remaining.length) });
+    toggle.textContent = t(otherDetailsLabel, { n: integer.format(remaining.length) });
     details.append(toggle);
     // Defer the long tail's DOM until a reader opens its breakdown.
-    details.addEventListener("toggle", function showModels() {
+    details.addEventListener("toggle", function showEntries() {
       if (!details.open) return;
       const rows = document.createDocumentFragment();
-      for (const model of remaining) {
+      for (const { label, count } of remaining) {
         const row = document.createElement("div");
         row.className = "pie-other-row";
-        const name = document.createElement("span");
+        const name = chartLabel(label);
         name.className = "pie-model";
-        name.textContent = model.name === "(unknown)" ? t("(unknown)") : model.name;
         const value = document.createElement("span");
         value.className = "pie-value";
-        value.textContent = `${requestCount(model.count)} · ${share(model.count)}`;
+        value.textContent = `${formatCount(count)} · ${share(count)}`;
         row.append(name, value);
         rows.append(row);
       }
       details.append(rows);
-      details.removeEventListener("toggle", showModels);
+      details.removeEventListener("toggle", showEntries);
     });
     legend.append(details);
   }
@@ -164,7 +174,7 @@ function mountUsagePie(card, models, compactCount) {
     canvas.hidden = true;
     empty.textContent = t("Your browser could not open the chart.");
     empty.hidden = false;
-    return;
+    return colors;
   }
 
   function draw() {
@@ -198,7 +208,7 @@ function mountUsagePie(card, models, compactCount) {
       begin = slice.end;
     }
     context.globalAlpha = 1;
-    drawRingLabels(context, geometry, compactCount(total), t("Requests"), style);
+    drawRingLabels(context, geometry, displayCount(total), metricLabel, style);
     positionTooltip();
   }
 
@@ -242,4 +252,5 @@ function mountUsagePie(card, models, compactCount) {
   document.addEventListener("dashboardthemechange", scheduleDraw);
   window.addEventListener("resize", scheduleDraw);
   scheduleDraw();
+  return colors;
 }

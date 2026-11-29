@@ -3,7 +3,26 @@
   if (!root) return;
   const { interval, axis, points, models } = JSON.parse(root.dataset.series);
   const { locale, t } = DashboardI18n;
-  mountUsagePie(root.querySelector('[data-chart="distribution"]'), models, compactChartCount(locale));
+  const entries = models.map(({ name, requests }) => ({
+    name,
+    label: name === "(unknown)" ? t("(unknown)") : name,
+    count: BigInt(requests),
+  }));
+  const colors = mountSharePie(root.querySelector('[data-chart="distribution"]'), entries, {
+    metric: "Requests",
+    units: ["{n} request", "{n} requests"],
+    otherLabel: "Other models",
+    otherDetailsLabel: "View {n} other models",
+    emptyMessage: "No requests match these filters.",
+    compactCounts: false,
+    summaryDetail: t(models.length === 1 ? "{n} model" : "{n} models", {
+      n: new Intl.NumberFormat(locale).format(models.length),
+    }),
+  });
+  for (const dot of document.querySelectorAll(".usage-results .model-dot")) {
+    const color = colors.get(dot.dataset.model);
+    if (color) dot.style.setProperty("--swatch", "var(" + color + ")");
+  }
 
   const metrics = {
     requests: { label: t("Requests"), color: "--chart-total" },
@@ -16,27 +35,11 @@
   const tokenKeys = ["total", "input", "cache", "output"];
   const preference = "codex-pass.usage-chart.token-lines";
 
-  function cacheRate(hits, inputs) {
-    // Keep weighted percentages exact to the two decimals shown in the readout.
-    if (hits === null || inputs === null || BigInt(inputs) <= 0n) return null;
-    const denominator = BigInt(inputs);
-    return (BigInt(hits) * 10_000n + denominator / 2n) / denominator;
-  }
-
   function seriesFor(key) {
     const line = { key, ...metrics[key], fill: key === "requests", lineWidth: key === "total" ? 2.4 : 2 };
     if (key === "rate") {
-      let hits = 0n;
-      let inputs = 0n;
-      const values = points.map((point) => {
-        const value = cacheRate(point.cacheHits, point.cacheInputs);
-        if (value !== null) {
-          hits += BigInt(point.cacheHits);
-          inputs += BigInt(point.cacheInputs);
-        }
-        return value;
-      });
-      return { ...line, values, hasMeasurements: inputs > 0n, summary: cacheRate(hits, inputs) };
+      const measurements = cacheRateSeries(points.map(({ cacheHits, cacheInputs }) => [cacheHits, cacheInputs]));
+      return { ...line, ...measurements, hasMeasurements: measurements.summary !== null };
     }
     let sum = null;
     const values = points.map((point) => {

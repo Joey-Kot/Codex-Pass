@@ -96,7 +96,9 @@ fn chart_pair(html: &mut String, id: &str) -> core::fmt::Result {
         </article>
         <article class="results chart-card" data-perf-trend aria-labelledby="{id}-trend-title">
           <header class="results-header"><h2 id="{id}-trend-title" data-i18n>Outcome rates over time</h2></header>
-          <ul data-trend-legend></ul>
+          <fieldset class="chart-toggles chart-series-toggles" data-trend-legend hidden>
+            <legend class="chart-sr-only" data-i18n>Visible outcome rate lines</legend>
+          </fieldset>
           <div class="chart-body">
             <canvas data-trend tabindex="0" role="img" aria-labelledby="{id}-trend-title" aria-describedby="{id}-chart-help"></canvas>
             <p class="chart-empty empty-state" hidden data-i18n>No completed requests in this time range.</p>

@@ -12,9 +12,9 @@
   const labels = buckets.map(bucket => formatProxyTime(bucket.start, axisDate));
   const compactLabels = compactChartAxis(locale, axis, buckets.map(bucket => bucket.start));
   const outcomes = [
-    { key: "success", label: t("Succeeded"), rate: t("Success rate"), color: "--chart-success", ink: "--positive", dash: [] },
-    { key: "failure", label: t("Failed"), rate: t("Failure rate"), color: "--chart-failure", ink: "--negative", dash: [6, 3] },
-    { key: "canceled", label: t("Canceled"), rate: t("Cancellation rate"), color: "--chart-canceled", ink: "--warning", dash: [2, 3] },
+    { key: "success", label: t("Succeeded"), rate: t("Success rate"), color: "--chart-success", ink: "--positive" },
+    { key: "failure", label: t("Failed"), rate: t("Failure rate"), color: "--chart-failure", ink: "--negative" },
+    { key: "canceled", label: t("Canceled"), rate: t("Cancellation rate"), color: "--chart-canceled", ink: "--warning" },
   ];
   const zero = [0, 0, 0];
   const fullCircle = 2 * Math.PI;
@@ -31,6 +31,17 @@
     return t(count === 1 ? "{n} request" : "{n} requests", { n: integer.format(count) });
   }
 
+  function groupVisibleOutcomes(visible, keyFor) {
+    const groups = new Map();
+    for (const index of visible) {
+      const key = keyFor(index);
+      if (key === null) continue;
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push(index);
+    }
+    return groups;
+  }
+
   // The two chart pairs live for the page's lifetime. Opening another model only swaps its series.
   function chartPair(group, scope) {
     const pie = group.querySelector("canvas[data-pie]");
@@ -39,6 +50,8 @@
     const lines = trend.closest("article");
     const pieLegend = slices.querySelector("[data-pie-legend]");
     const trendLegend = lines.querySelector("[data-trend-legend]");
+    const pieEmpty = slices.querySelector(".chart-empty");
+    const trendEmpty = lines.querySelector(".chart-empty");
     const pieReadout = slices.querySelector(".chart-readout");
     const lineReadout = lines.querySelector(".chart-readout");
     const pieContext = pie.getContext("2d");
@@ -54,34 +67,22 @@
     let pieAnchor = null;
     let lineY = null;
 
-    function legendItem(list, outcome, label, interactive = false) {
+    const pieItems = outcomes.map((outcome, i) => {
       const item = document.createElement("li");
       item.className = "perf-legend-item";
       item.dataset.outcome = outcome.key;
-      const row = interactive ? document.createElement("button") : item;
-      if (interactive) {
-        row.type = "button";
-        row.className = "perf-legend-button";
-        item.append(row);
-      }
-      const swatch = document.createElement("span");
-      swatch.className = "perf-swatch";
-      swatch.setAttribute("aria-hidden", "true");
-      const name = document.createElement("span");
+      const row = document.createElement("button");
+      row.type = "button";
+      row.className = "perf-legend-button";
+      const name = chartLabel(outcome.label);
       name.className = "perf-legend-label";
-      name.textContent = label;
-      row.append(swatch, name);
-      list.append(item);
-      return { item, row };
-    }
-    const pieItems = outcomes.map((outcome, i) => {
-      const { item, row } = legendItem(pieLegend, outcome, outcome.label, true);
       const count = document.createElement("strong");
       count.className = "perf-legend-count";
       const value = document.createElement("span");
       value.className = "perf-legend-value";
-      row.append(count, value);
-      legendItem(trendLegend, outcome, outcome.rate);
+      row.append(chartSwatch(outcome.color), name, count, value);
+      item.append(row);
+      pieLegend.append(item);
       const select = (announce = false) => {
         pieAnchor = null;
         if (series?.totals[i] > 0) inspect(pie, i, announce);
@@ -98,6 +99,9 @@
       row.addEventListener("click", () => select(true));
       return { item, row, count, value };
     });
+    const trendToggles = outcomes.map(({ rate, color }) => chartLineToggle(trendLegend, rate, color));
+    const visibleOutcomes = () => Array.from(trendToggles.keys()).filter(i => trendToggles[i].checked);
+    trendLegend.addEventListener("change", updateTrend);
 
     function describe(canvas, readout, kind) {
       readout.id = scope + "-" + kind + "-readout";
@@ -106,18 +110,40 @@
     describe(pie, pieReadout, "pie");
     describe(trend, lineReadout, "trend");
 
-    function updateReadouts() {
-      pieReadout.textContent = requests(total(series.totals));
+    function updateTrendReadout(visible) {
       const selection = document.createElement("span");
       selection.className = "chart-selection";
       selection.textContent = t("Selected range");
       lineReadout.replaceChildren(selection);
       const values = rates(series.totals);
-      for (const [i, outcome] of outcomes.entries()) {
+      for (const i of visible) {
+        const outcome = outcomes[i];
         const stat = chartStat(outcome.rate, rateLabel(values[i]), outcome.color);
         stat.style.setProperty("--stat-ink", "var(" + outcome.ink + ")");
         lineReadout.append(stat);
       }
+    }
+
+    function updateTrend() {
+      const completed = total(series.totals);
+      const visible = visibleOutcomes();
+      let message = "";
+      if (!completed) message = "No completed requests in this time range.";
+      else if (!visible.length) message = "Select an outcome rate line to view the chart.";
+      else if (!lineContext) message = "Your browser could not open the chart.";
+      trend.hidden = Boolean(message);
+      trendEmpty.textContent = message ? t(message) : "";
+      trendEmpty.hidden = !message;
+      trendLegend.hidden = !completed;
+      lineReadout.hidden = !completed || !visible.length;
+      if (!lineReadout.hidden) updateTrendReadout(visible);
+      if (trend.hidden) {
+        activeBucket = plot = lineY = null;
+        lineTooltip.hide();
+      } else if (activeBucket !== null) {
+        inspect(trend, activeBucket, true);
+      }
+      schedule();
     }
 
     function setSeries(next) {
@@ -126,17 +152,12 @@
       activeSlice = activeBucket = ring = plot = null;
       pieTooltip.hide();
       lineTooltip.hide();
-      for (const [canvas, context, card, legend, readout] of [
-        [pie, pieContext, slices, pieLegend, pieReadout], [trend, lineContext, lines, trendLegend, lineReadout],
-      ]) {
-        const empty = card.querySelector(".chart-empty");
-        empty.textContent = t(completed ? "Your browser could not open the chart." : "No completed requests in this time range.");
-        canvas.hidden = !completed || !context;
-        empty.hidden = !canvas.hidden;
-        legend.hidden = readout.hidden = !completed;
-        readout.setAttribute("aria-live", "off");
-      }
+      pie.hidden = !completed || !pieContext;
+      pieEmpty.textContent = t(completed ? "Your browser could not open the chart." : "No completed requests in this time range.");
+      pieEmpty.hidden = !pie.hidden;
+      pieLegend.hidden = pieReadout.hidden = !completed;
       if (completed) {
+        pieReadout.textContent = requests(completed);
         for (const [i, parts] of pieItems.entries()) {
           const count = series.totals[i];
           parts.item.removeAttribute("aria-current");
@@ -144,9 +165,8 @@
           parts.count.textContent = integer.format(count);
           parts.value.textContent = percent.format(count / completed);
         }
-        updateReadouts();
       }
-      schedule();
+      updateTrend();
     }
 
     function prepare(canvas, ctx) {
@@ -244,12 +264,14 @@
         lineContext.setLineDash([]);
       }
       const values = buckets.map((_, i) => rates(series.points[i] ?? zero));
-      for (const [k, outcome] of outcomes.entries()) {
-        const ctx = lineContext;
-        ctx.lineWidth = 2 - 0.25 * k;
+      const visible = visibleOutcomes();
+      const colors = outcomes.map(outcome => color(outcome.color));
+      const ctx = lineContext;
+      for (const k of visible) {
+        ctx.lineWidth = 2;
         ctx.lineJoin = "round";
-        ctx.strokeStyle = ctx.fillStyle = color(outcome.color);
-        ctx.setLineDash(outcome.dash);
+        ctx.lineCap = "round";
+        ctx.strokeStyle = colors[k];
         ctx.beginPath();
         let connected = false;
         for (const [i, row] of values.entries()) {
@@ -262,17 +284,51 @@
           connected = true;
         }
         ctx.stroke();
-        ctx.setLineDash([]);
-        for (const [i, row] of values.entries()) {
+      }
+
+      // Nest solid strokes along matching segments so every selected color remains visible.
+      const sharedPaths = new Map();
+      for (let i = 1; i < values.length; i++) {
+        const previous = values[i - 1];
+        const current = values[i];
+        const segments = groupVisibleOutcomes(visible, k =>
+          previous[k] === null || current[k] === null ? null : `${previous[k]},${current[k]}`);
+        for (const indices of segments.values()) {
+          if (indices.length < 2) continue;
+          const key = indices.join(",");
+          if (!sharedPaths.has(key)) sharedPaths.set(key, { indices, path: new Path2D() });
+          const { path } = sharedPaths.get(key);
+          const first = indices[0];
+          path.moveTo(x(i - 1), y(previous[first]));
+          path.lineTo(x(i), y(current[first]));
+        }
+      }
+      for (const { indices, path } of sharedPaths.values()) {
+        for (const [layer, k] of indices.entries()) {
+          ctx.lineWidth = 2 + 3 * (indices.length - layer - 1);
+          ctx.strokeStyle = colors[k];
+          ctx.stroke(path);
+        }
+      }
+
+      for (const [i, row] of values.entries()) {
+        const selected = i === activeBucket;
+        const markers = groupVisibleOutcomes(visible, k => {
           const isolated = values[i - 1]?.[k] == null && values[i + 1]?.[k] == null;
-          if (row[k] === null || (!isolated && i !== activeBucket)) continue;
-          ctx.beginPath();
-          ctx.arc(x(i), y(row[k]), (i === activeBucket ? 5 : 3.8) - 0.8 * k, 0, fullCircle);
-          ctx.fill();
-          if (i === activeBucket) {
-            ctx.strokeStyle = color("--chart-marker-stroke");
-            ctx.lineWidth = 1;
-            ctx.stroke();
+          return selected || isolated ? row[k] : null;
+        });
+        for (const [rate, indices] of markers) {
+          for (const [layer, k] of indices.entries()) {
+            const radius = (selected ? 4.5 : 2.6) + 1.5 * (indices.length - layer - 1);
+            ctx.beginPath();
+            ctx.arc(x(i), y(rate), radius, 0, fullCircle);
+            ctx.fillStyle = colors[k];
+            ctx.fill();
+            if (selected && layer === 0) {
+              ctx.strokeStyle = color("--chart-marker-stroke");
+              ctx.lineWidth = 1;
+              ctx.stroke();
+            }
           }
         }
       }
@@ -322,7 +378,7 @@
           const { start, end } = buckets[index];
           const values = rates(series.points[index] ?? zero);
           lineTooltip.show(chartRangeLabel(start, end, locale, axis),
-            outcomes.map(({ rate, color }, i) => [rate, rateLabel(values[i]), color]), null, announce);
+            visibleOutcomes().map(i => [outcomes[i].rate, rateLabel(values[i]), outcomes[i].color]), null, announce);
           moveLineTooltip();
         }
       }
