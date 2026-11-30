@@ -1,7 +1,10 @@
-//! HTTP routing and forwarding for the compatibility and native Codex APIs.
+//! Routing and forwarding for the compatibility and native Codex APIs.
 mod audit;
 mod inspection;
+mod realtime;
+mod realtime_call;
 mod response;
+mod transcription;
 mod transport;
 
 use crate::{
@@ -14,7 +17,7 @@ use audit::Audit;
 use axum::{
     Router,
     body::{Body, Bytes},
-    extract::{Request, State},
+    extract::{DefaultBodyLimit, Request, State, multipart::MultipartError},
     http::{HeaderMap, HeaderValue, Method, StatusCode, header},
     response::Response,
 };
@@ -42,6 +45,13 @@ pub struct Config {
 struct Server {
     config: Config,
     keys: Vec<[u8; 32]>,
+    realtime_client: reqwest::Client,
+}
+impl Server {
+    fn chatgpt_backend(&self) -> &str {
+        let base = self.config.upstream.trim_end_matches('/');
+        base.strip_suffix("/codex").unwrap_or(base)
+    }
 }
 pub fn router(mut config: Config) -> anyhow::Result<Router> {
     anyhow::ensure!(
@@ -61,9 +71,19 @@ pub fn router(mut config: Config) -> anyhow::Result<Router> {
     if config.upstream.is_empty() {
         config.upstream = UPSTREAM.to_string();
     }
+    let realtime_client = reqwest::Client::builder()
+        .http1_only()
+        .redirect(reqwest::redirect::Policy::none())
+        .connect_timeout(Duration::from_secs(30))
+        .build()?;
     Ok(Router::new()
         .fallback(dispatch)
-        .with_state(Arc::new(Server { config, keys })))
+        .layer(DefaultBodyLimit::max(config.max_body))
+        .with_state(Arc::new(Server {
+            config,
+            keys,
+            realtime_client,
+        })))
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -72,6 +92,9 @@ enum Endpoint {
     Models,
     Responses,
     Chat,
+    Transcription,
+    Realtime,
+    RealtimeCall,
     Tool(&'static str),
 }
 impl Endpoint {
@@ -87,6 +110,9 @@ impl Endpoint {
             "models" => Self::Models,
             "responses" => Self::Responses,
             "chat/completions" if !native => Self::Chat,
+            "audio/transcriptions" if !native => Self::Transcription,
+            "realtime" if !native => Self::Realtime,
+            "realtime/calls" if !native => Self::RealtimeCall,
             "alpha/search" => Self::Tool("alpha/search"),
             "images/generations" => Self::Tool("images/generations"),
             "images/edits" => Self::Tool("images/edits"),
@@ -95,7 +121,7 @@ impl Endpoint {
         Some((value, native))
     }
     fn method(self) -> Method {
-        if matches!(self, Self::Models | Self::Health) {
+        if matches!(self, Self::Models | Self::Health | Self::Realtime) {
             Method::GET
         } else {
             Method::POST
@@ -104,6 +130,9 @@ impl Endpoint {
     fn target(self) -> &'static str {
         match self {
             Self::Models => "models",
+            Self::Transcription => "audio/transcriptions",
+            Self::Realtime => "realtime",
+            Self::RealtimeCall => "realtime/calls",
             Self::Tool(path) => path,
             _ => "responses",
         }
@@ -144,17 +173,29 @@ async fn dispatch(State(server): State<Arc<Server>>, request: Request) -> Respon
     if route == Endpoint::Health {
         return response::json(StatusCode::OK, Bytes::from_static(b"{\"status\":\"ok\"}\n"));
     }
-    if !native
-        && !authorized(
-            &server.keys,
-            header_text(request.headers(), "authorization"),
-        )
-    {
+    let headers = request.headers();
+    let authorized = native
+        || authorized(&server.keys, header_text(headers, "authorization"))
+        || (route == Endpoint::Realtime
+            && !headers.contains_key(header::AUTHORIZATION)
+            && realtime::authorized_protocol(&server.keys, headers));
+    if !authorized {
         let mut r = error(StatusCode::UNAUTHORIZED, "invalid API key");
         r.headers_mut()
             .insert(header::WWW_AUTHENTICATE, HeaderValue::from_static("Bearer"));
         return r;
     }
+    let realtime_mode = if route == Endpoint::Realtime {
+        let Some(mode) = realtime::Mode::parse(request.uri().query()) else {
+            return error(
+                StatusCode::BAD_REQUEST,
+                "expected intent=transcription or model=<realtime model>",
+            );
+        };
+        Some(mode)
+    } else {
+        None
+    };
     if server
         .config
         .debug
@@ -188,6 +229,9 @@ async fn dispatch(State(server): State<Arc<Server>>, request: Request) -> Respon
             );
         }
     };
+    if let Some(mode) = realtime_mode {
+        return realtime::upgrade(server, request, audit, mode).await;
+    }
     let req = match prepare(&server, request, route, native, &mut audit).await {
         Ok(req) => req,
         Err(f) => return f.respond(&mut audit).await,
@@ -206,6 +250,10 @@ fn authorized(keys: &[[u8; 32]], header: &str) -> bool {
     if !scheme.eq_ignore_ascii_case("Bearer") || token.is_empty() {
         return false;
     }
+    authorized_key(keys, token)
+}
+
+fn authorized_key(keys: &[[u8; 32]], token: &str) -> bool {
     let digest: [u8; 32] = Sha256::digest(token.as_bytes()).into();
     keys.iter()
         .fold(0u8, |matches, key| matches | key.ct_eq(&digest).unwrap_u8())
@@ -264,6 +312,8 @@ enum Mode {
     Aggregate,
     ChatStream { model: String, usage: bool },
     ChatAggregate { model: String },
+    Transcription(transcription::Format),
+    RealtimeCall,
 }
 struct Forward {
     method: Method,
@@ -272,9 +322,16 @@ struct Forward {
     body: Bytes,
     mode: Mode,
     cache: String,
+    /// Account affinity. Routes can provide a different session ID in the upstream headers.
     session: String,
     /// Only allocated in debug mode. For native requests this is the decoded inspection copy.
     debug_body: Option<String>,
+}
+impl Forward {
+    fn upstream_session(&self) -> &str {
+        let id = header_text(&self.headers, "session-id");
+        if id.is_empty() { &self.session } else { id }
+    }
 }
 async fn prepare(
     server: &Server,
@@ -283,6 +340,11 @@ async fn prepare(
     native: bool,
     audit: &mut Audit,
 ) -> Result<Forward, Fault> {
+    match route {
+        Endpoint::Transcription => return transcription::prepare(server, request, audit).await,
+        Endpoint::RealtimeCall => return realtime_call::prepare(server, request, audit).await,
+        _ => {}
+    }
     let (parts, body) = request.into_parts();
     let raw_query = parts.uri.query().unwrap_or_default();
     let mut url = format!(
@@ -334,25 +396,7 @@ async fn prepare(
         ));
     }
     let limit = server.config.max_body;
-    let body = axum::body::to_bytes(body, limit).await.map_err(|err| {
-        use std::error::Error;
-        if err
-            .source()
-            .is_some_and(|cause| cause.is::<http_body_util::LengthLimitError>())
-        {
-            Fault::new(
-                StatusCode::PAYLOAD_TOO_LARGE,
-                "request_body_read",
-                format!("request body exceeds {limit}-byte limit"),
-            )
-        } else {
-            Fault::new(
-                StatusCode::BAD_REQUEST,
-                "client_canceled",
-                format!("read request body: {err}"),
-            )
-        }
-    })?;
+    let body = read_body(body, limit).await?;
     let inspect = if native || tool {
         decode_body(
             &body,
@@ -374,13 +418,7 @@ async fn prepare(
             "request body must be a JSON object".into(),
         ));
     }
-    audit.metadata(&obj).await.map_err(|_| {
-        Fault::new(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "request_log_metadata",
-            "request log is unavailable",
-        )
-    })?;
+    audit.metadata(&obj).await?;
     let original = audit
         .logger
         .as_ref()
@@ -481,6 +519,44 @@ async fn prepare(
         session,
         debug_body,
     })
+}
+
+async fn read_body(body: Body, limit: usize) -> Result<Bytes, Fault> {
+    axum::body::to_bytes(body, limit).await.map_err(|err| {
+        use std::error::Error;
+        if err
+            .source()
+            .is_some_and(|cause| cause.is::<http_body_util::LengthLimitError>())
+        {
+            Fault::new(
+                StatusCode::PAYLOAD_TOO_LARGE,
+                "request_body_read",
+                format!("request body exceeds {limit}-byte limit"),
+            )
+        } else {
+            Fault::new(
+                StatusCode::BAD_REQUEST,
+                "client_canceled",
+                format!("read request body: {err}"),
+            )
+        }
+    })
+}
+
+fn multipart_error(error: MultipartError) -> Fault {
+    match error.status() {
+        StatusCode::PAYLOAD_TOO_LARGE => Fault::new(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "request_body_read",
+            "multipart request exceeds the request body limit",
+        ),
+        StatusCode::BAD_REQUEST => Fault::bad_request("invalid multipart form".into()),
+        _ => Fault::new(
+            StatusCode::BAD_REQUEST,
+            "client_canceled",
+            "could not read multipart request",
+        ),
+    }
 }
 
 fn decode_body<'a>(bytes: &'a [u8], encoding: &str, limit: usize) -> Result<Cow<'a, [u8]>, Fault> {
@@ -602,7 +678,7 @@ async fn upstream(server: &Server, req: &Forward, audit: &mut Audit) -> Result<U
             format!("OAuth token refresh failed: {e}"),
         )
     })?;
-    audit.selected(index, &req.cache, &req.session, snapshot.format);
+    audit.selected(index, &req.cache, req.upstream_session(), snapshot.format);
     let mut first = send_once(server, req, &snapshot, audit).await?;
     if first.status == StatusCode::UNAUTHORIZED {
         audit.log(
@@ -666,15 +742,15 @@ async fn send_once(
         value(&format!("Bearer {}", snapshot.token))?,
     );
     headers.insert("chatgpt-account-id", value(&snapshot.account_id)?);
-    if !req.session.is_empty() {
-        headers.insert("session-id", value(&req.session)?);
+    if !req.upstream_session().is_empty() {
+        headers.insert("session-id", value(req.upstream_session())?);
     }
     audit.log("UPSTREAM_REQUEST", || json!({
         "method":req.method.as_str(), "url":req.url, "headers":debug::headers(&headers),
         "body":req.debug_body.as_deref().unwrap_or(""), "body_encoding":header_text(&headers,"content-encoding"),
         "body_bytes":req.body.len()
     }));
-    transport::send(
+    let mut response = transport::send(
         &server.config.client,
         req.method.clone(),
         &req.url,
@@ -689,5 +765,9 @@ async fn send_once(
             "upstream_request",
             format!("upstream request failed: {e}"),
         )
-    })
+    })?;
+    if matches!(req.mode, Mode::Transcription(_) | Mode::RealtimeCall) {
+        response.headers.remove(header::SET_COOKIE);
+    }
+    Ok(response)
 }

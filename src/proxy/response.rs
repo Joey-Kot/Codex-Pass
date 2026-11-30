@@ -11,7 +11,7 @@ pub(super) fn json(status: StatusCode, data: Bytes) -> Response {
     );
     r
 }
-fn with_headers(status: StatusCode, headers: &HeaderMap, body: Body) -> Response {
+pub(super) fn with_headers(status: StatusCode, headers: &HeaderMap, body: Body) -> Response {
     let mut r = Response::new(body);
     *r.status_mut() = status;
     *r.headers_mut() = clean_headers(headers);
@@ -97,8 +97,59 @@ pub(super) async fn forward(
         Mode::ChatStream { model, usage } => chat_stream(up, audit, &model, usage),
         Mode::ChatAggregate { model } => aggregate(up, audit, Some(&model)).await,
         Mode::Aggregate => aggregate(up, audit, None).await,
+        Mode::Transcription(format) => transcribe(up, format, audit).await,
+        Mode::RealtimeCall => realtime_call::answer(up, audit).await,
         Mode::Models | Mode::Json => unreachable!(),
     }
+}
+
+async fn transcribe(mut up: Upstream, format: transcription::Format, mut audit: Audit) -> Response {
+    #[derive(serde::Deserialize, serde::Serialize)]
+    struct Transcript {
+        text: String,
+        #[serde(default, skip_serializing)]
+        model: Value,
+    }
+    let body = match bounded(&mut up, MAX_AGGREGATE).await {
+        Ok(body) => body,
+        Err(_) => {
+            return Fault::new(
+                StatusCode::BAD_GATEWAY,
+                "upstream_response_read",
+                "could not read upstream transcription",
+            )
+            .respond(&mut audit)
+            .await;
+        }
+    };
+    let Ok(transcript) = serde_json::from_slice::<Transcript>(&body) else {
+        return Fault::new(
+            StatusCode::BAD_GATEWAY,
+            "invalid_transcription_response",
+            "upstream transcription did not return a text field",
+        )
+        .respond(&mut audit)
+        .await;
+    };
+    audit.response_model(transcript.model.as_str());
+    let (content_type, body) = match format {
+        transcription::Format::Json => (
+            "application/json",
+            Body::from(serde_json::to_vec(&transcript).expect("transcript contains only a string")),
+        ),
+        transcription::Format::Text => ("text/plain; charset=utf-8", Body::from(transcript.text)),
+    };
+    up.headers.remove(header::CONTENT_ENCODING);
+    up.headers.remove(header::CONTENT_DISPOSITION);
+    up.headers
+        .insert(header::CONTENT_TYPE, HeaderValue::from_static(content_type));
+    audit.success();
+    audit.log(
+        "CLIENT_RESPONSE",
+        || json!({"status":up.status.as_u16(), "mode":audit.endpoint}),
+    );
+    audit.finish().await;
+    with_headers(up.status, &up.headers, body)
 }
 
 fn transparent(mut up: Upstream, mut audit: Audit, store: bool) -> Response {

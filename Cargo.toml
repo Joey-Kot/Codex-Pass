@@ -9,7 +9,7 @@ description = "Local Codex Responses and Chat Completions proxy"
 [dependencies]
 anyhow = "1"
 async-stream = "0.3"
-axum = { version = "0.8", features = ["http2"] }
+axum = { version = "0.8", features = ["http2", "multipart", "ws"] }
 base64 = "0.22"
 bigdecimal = "0.4"
 bytes = "1"
@@ -21,9 +21,10 @@ http-body-util = "0.1"
 hyper = { version = "=1.12.0", features = ["http1", "http2", "server"] }
 hyper-util = { version = "0.1", features = ["tokio", "service"] }
 mime = "0.3"
+opusic-c = "1.6.1"
 percent-encoding = "2"
 regex = "1"
-reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-native-roots", "http2", "stream", "json", "system-proxy"] }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-native-roots", "http2", "stream", "json", "multipart", "system-proxy"] }
 rusqlite = { version = "0.37", features = ["bundled"] }
 same-file = "1"
 serde = { version = "1", features = ["derive"] }
@@ -33,7 +34,9 @@ socket2 = "0.6"
 subtle = "2"
 tempfile = "3"
 tokio = { version = "1", features = ["full"] }
+tokio-tungstenite = "0.29"
 uuid = { version = "1", features = ["v4"] }
+webrtc = "0.17.1"
 zstd = "0.13"
 
 [target.'cfg(unix)'.dependencies]

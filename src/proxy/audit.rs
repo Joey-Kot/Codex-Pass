@@ -1,8 +1,10 @@
 use std::{collections::BTreeSet, time::Instant};
 
+use axum::http::StatusCode;
 use chrono::Utc;
 use serde_json::{Value, json};
 
+use super::Fault;
 use crate::{
     debug::Logger,
     protocol::Event,
@@ -54,7 +56,7 @@ impl Audit {
             logger.log(&self.id, stage, fields());
         }
     }
-    pub async fn metadata(&mut self, object: &Value) -> anyhow::Result<()> {
+    pub async fn metadata(&mut self, object: &Value) -> Result<(), Fault> {
         if self.record.is_none() {
             return Ok(());
         }
@@ -70,7 +72,14 @@ impl Audit {
         {
             record
                 .metadata(&self.completion.model, &self.completion.reasoning_effort)
-                .await?;
+                .await
+                .map_err(|_| {
+                    Fault::new(
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        "request_log_metadata",
+                        "request log is unavailable",
+                    )
+                })?;
         }
         Ok(())
     }
@@ -115,17 +124,7 @@ impl Audit {
         if !response.is_object() {
             return;
         }
-        let row = &mut self.completion;
-        if let Some(model) = response["model"].as_str().filter(|m| !m.is_empty()) {
-            row.model = model.to_owned();
-        }
-        let usage = &response["usage"];
-        let count = |v: &Value| v.as_i64().filter(|n| *n >= 0);
-        row.input_tokens = count(&usage["input_tokens"]);
-        row.output_tokens = count(&usage["output_tokens"]);
-        row.cache_read_tokens = count(&usage["input_tokens_details"]["cached_tokens"]);
-        row.cache_write_tokens = count(&usage["input_tokens_details"]["cache_write_tokens"]);
-        row.reasoning_tokens = count(&usage["output_tokens_details"]["reasoning_tokens"]);
+        self.capture_usage(response, |_, reported| reported);
         if self.logger.is_some() {
             self.log("UPSTREAM_COMPLETED", || {
                 let text = raw
@@ -142,6 +141,44 @@ impl Audit {
                 cache_usage(response),
             ));
         }
+    }
+    pub fn response_model(&mut self, model: Option<&str>) {
+        if let Some(model) = model.filter(|m| !m.is_empty()) {
+            self.completion.model = model.to_owned();
+        }
+    }
+    pub fn accumulate_usage(&mut self, response: &Value) {
+        self.capture_usage(response, |total, reported| {
+            reported
+                .map(|n| total.unwrap_or_default().saturating_add(n))
+                .or(total)
+        });
+    }
+    fn capture_usage(
+        &mut self,
+        response: &Value,
+        merge: impl Fn(Option<i64>, Option<i64>) -> Option<i64>,
+    ) {
+        self.response_model(response["model"].as_str());
+        let row = &mut self.completion;
+        let usage = &response["usage"];
+        let update = |total: &mut Option<i64>, value: &Value| {
+            *total = merge(*total, value.as_i64().filter(|n| *n >= 0));
+        };
+        update(&mut row.input_tokens, &usage["input_tokens"]);
+        update(&mut row.output_tokens, &usage["output_tokens"]);
+        update(
+            &mut row.cache_read_tokens,
+            &usage["input_tokens_details"]["cached_tokens"],
+        );
+        update(
+            &mut row.cache_write_tokens,
+            &usage["input_tokens_details"]["cache_write_tokens"],
+        );
+        update(
+            &mut row.reasoning_tokens,
+            &usage["output_tokens_details"]["reasoning_tokens"],
+        );
     }
     pub fn terminal_outcome(&mut self, response: &Value, kind: &str) {
         if !response.is_object() {
@@ -167,6 +204,10 @@ impl Audit {
     pub fn canceled(&mut self) {
         self.completion.outcome = "canceled".into();
         self.completion.error_kind = "client_canceled".into();
+    }
+    pub fn success(&mut self) {
+        self.completion.outcome = "success".into();
+        self.completion.error_kind.clear();
     }
     pub fn failure(&mut self, kind: &str) {
         if self.completion.outcome != "canceled" {

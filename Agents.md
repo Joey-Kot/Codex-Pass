@@ -1,6 +1,6 @@
 # codex-pass
 
-`codex-pass` 是一个 Codex Responses API 本地代理。代理使用 Rust 实现，构建时一并编译用于检查压缩请求的 zstd 和用于请求统计的 SQLite。默认监听 `127.0.0.1:8317`，提供 `POST /v1/responses`、`POST /v1/chat/completions` 和 `GET /v1/models`。传入 `--codex` 可同时启用 Codex 专用的 `POST /codex/responses` 和 `GET /codex/models`。两个入口也提供下文列出的独立搜索与图像路由。`GET /healthz` 无需认证，返回 HTTP 200 和 `{"status":"ok"}`。
+`codex-pass` 是一个 Codex Responses API 本地代理。代理使用 Rust 实现，构建时一并编译 zstd、SQLite 和 Opus。默认监听 `127.0.0.1:8317`，提供 `POST /v1/responses`、`POST /v1/chat/completions` 和 `GET /v1/models`，也支持下文的音频、图像和独立搜索接口。传入 `--codex` 可同时启用 Codex 专用入口。`GET /healthz` 无需认证，返回 HTTP 200 和 `{"status":"ok"}`。
 
 `/v1/responses` 的流式模式按字节转发上游 SSE。非流式模式向上游发送 `stream: true`，再从 SSE 中提取 `response.completed.response`。两种模式都应用显式兼容改写，包括把字符串 `input` 包装为 Codex 用户消息列表，把 `service_tier: "fast"` 映射为 `"priority"`，设置 `store: false`，删除顶层的 `temperature` 和 `prompt_cache_options`，以及删除任意位置的 `prompt_cache_breakpoint`。Debug 日志记录这些改写，其他上游参数错误按原响应返回。
 
@@ -8,7 +8,7 @@
 
 ## 构建与测试
 
-使用 Rust 1.99.1 和本平台的 C 编译工具链。
+使用 Rust 1.99.1、CMake 3.16 或更高版本，以及本平台的 C 编译工具链。
 
 ```bash
 rustup toolchain install 1.99.1 --profile minimal --component rustfmt --component clippy
@@ -56,7 +56,7 @@ systemd 部署可参考仓库中的环境文件。[systemd 环境变量示例](e
 
 通过 `--codexpass-sqlite DIR` 或 `CODEXPASS_SQLITE` 指定目录后，代理会创建并写入 `DIR/codex-pass.sqlite`。
 
-数据库记录通过各自路由访问检查的推理、搜索和图像请求。不记录模型目录、`/healthz`、未知路径、WebSocket 连接探测或未通过 `/v1` 认证的流量。每条记录包含请求 ID、接口、开始和结束时间、模型名、请求结果和错误类型，以及输入、缓存写入、缓存读取、输出、推理 Token 数。推理强度保存为 `reasoning_effort`，优先读取请求中的 `reasoning.effort`，也接受顶层 `reasoning_effort`。请求正文、响应正文、认证信息和缓存键不会写入 SQLite。
+数据库记录通过各自路由访问检查的推理、搜索、图像和音频请求。不记录模型目录、`/healthz`、未知路径、`/codex/responses` 的 WebSocket 探测或未通过 `/v1` 认证的流量。每条记录包含请求 ID、接口、开始和结束时间、模型名、请求结果和错误类型，以及输入、缓存写入、缓存读取、输出、推理 Token 数。推理强度保存为 `reasoning_effort`，优先读取请求中的 `reasoning.effort`，也接受顶层 `reasoning_effort`。请求正文、响应正文、认证信息和缓存键不会写入 SQLite。
 
 `first_token_ms` 记录从代理开始处理请求到收到上游首个非空输出增量的毫秒数。文本、推理内容和工具参数等生成增量都可作为首 Token。代理打开旧数据库写入时会添加该列，旧记录以及未观测到首个生成增量的请求保留 `NULL`。面板可直接读取旧版数据库。
 
@@ -130,31 +130,55 @@ CODEXPASS_SQLITE=./usage ./codex-pass req --models gpt-6-astra,gpt-6-luna --num 
 
 ### 网页日志查询
 
-网页面板默认关闭。启动代理时设置 `CODEXPASS_WEB_ENABLE=true` 开启。`CODEXPASS_WEB_LISTEN` 指定独立的监听地址，默认为 `127.0.0.1:8888`。面板通过 HTTP 提供，无需登录。经带认证的反向代理访问回环监听时，将转发的 `Host` 设为回环监听地址。面板以只读方式查询配置的 SQLite 请求日志，未开启日志时会显示配置提示。
+#### 启用与访问
 
-Usage、Request logs、Endpoints、Models 和 Performance 默认显示最近 24 小时。时间筛选支持「全部时间」、最近 1 小时、6 小时、24 小时、7 天、30 天及自定义范围。自定义范围使用代理所在机器的本地时区，接受 `YYYY-MM-DD` 和 `YYYY-MM-DD HH:MM:SS`，也可只填一端。只选日期时，确认后仍保留纯日期边界，起点和终点分别按所选日期的起始和结束时间处理。指定截止时刻时，包含该秒内的全部请求。同一浏览器标签页内，带时间选择器的页面共享上次应用的时间范围，其他筛选条件按页面保存。「重置」清除共享时段，并恢复当前页的默认筛选。
+面板默认关闭。启动代理前设置 `CODEXPASS_WEB_ENABLE=true`，并通过 `--codexpass-sqlite DIR` 或 `CODEXPASS_SQLITE` 指定日志目录。面板以只读方式查询该目录下的 SQLite 请求日志。日志关闭时，页面会显示配置提示。
 
-面板默认使用英语和亮色主题。顶栏可切换亮色或暗色，以及英语、简体中文、法语、德语、意大利语或日语，浏览器会保存这两项偏好。
+`CODEXPASS_WEB_LISTEN` 控制独立的 HTTP 监听地址，默认是 `127.0.0.1:8888`。面板无需登录。通过带认证的反向代理访问回环监听时，将转发的 `Host` 设为回环监听地址。
 
-视口宽度在 740 px 及以下时，面板使用折叠导航，表格按条目纵向排布，日期选择器一次显示一个月。界面与交互参考见[桌面参考稿](UI-Design/DesktopUI/)和[手机参考稿](UI-Design/MobileUI/)。
+#### 页面与操作
 
-- **Overview** 展示最近 24 小时的请求数和各模型的成功率，以及最近 24 小时和全部历史的估算金额。配额区域按账号显示 Codex 配额周期的剩余百分比和下次重置时间。
-- **Usage** 可按时间、多个模型、接口和请求结果筛选。模型表显示 Token 用量、平均 TPS 和平均首 Token 延迟，点击模型可查看对应请求。下方的环形图展示各模型的请求量和占比，三张折线图分别展示请求量、Token 消耗和缓存命中率。Token 图的总量、输入、缓存读取、输出四条线可独立开关。切换后仍有曲线可见时，提示框会保留当前采样点并更新数值。总量为输入与输出之和，输入已包含缓存读取量。缓存命中率为缓存读取总量除以输入总量，只统计同时上报有效输入和缓存读取量的请求。
-- **Request logs** 支持时间、多个模型和请求结果筛选。明细表按开始时间排序，每页可显示 10、25、50 或 100 条，默认 25 条。`Duration` 后显示 TPS 和首 Token 延迟（TTFT，毫秒）。CSV 导出和 **Copy as Markdown** 都按当前排序导出全部匹配记录。
-- **Endpoints 和 Models** 按接口和模型汇总所选时段的请求及结果。点击接口或模型可查看同一时段的请求日志。表格下方各有一组请求量图表和一组 Token 消耗图表，环形图展示各组占比，折线图展示随时间的变化。Token 总量与 Usage 采用同一口径。两张折线图分别按请求总量和 Token 总量排序，默认各显示最多八组。Models 还按模型展示缓存命中率趋势，各时段和整个筛选范围均沿用 Usage 的计算方式。
-- **Outcomes** 展示所选时段内各请求结果的数量、占比和最近一次请求时间，默认显示全部时间，可点击结果查看同一时段的明细。表格下方的环形图展示各结果的请求量占比，折线图展示各结果的请求量趋势。
-- **Performance** 按模型列出 TPS 和首 Token 延迟的 P50、P75、P90、P95、P99，分别使用各自有测量值的请求并作线性插值。整体环形图展示已结束请求的成功、失败和取消占比，折线图按时段展示对应比率。折线中的成功率和失败率以成功数加失败数为分母，取消率以全部已结束请求数为分母。点击模型可在弹窗中查看该模型的两张图，整体和模型详情的比率曲线都可单独切换。
-- **Quota Reset** 按账号显示剩余额度和下次重置时间。周时间轴对照显示额度已用比例和当前周期已经过的时间比例。选择重置券后，在弹窗核对账号和券并确认，程序才向上游提交兑换。兑换请求须来自同一面板来源并通过确认校验。该页面可在 SQLite 日志关闭时使用。网页查询配额或重置券、兑换重置券时，每次上游 HTTP 请求限时 8 秒，OAuth 刷新另行处理。
+| 页面 | 查看内容与操作 |
+| --- | --- |
+| **Overview** | 最近 24 小时的请求数及各模型成功率，最近 24 小时和全部历史的估算金额。配额区按账号显示各 Codex 周期的剩余比例和下次重置时间。 |
+| **Usage** | 可组合筛选时间、模型、接口和请求结果。模型表列出 Token 用量、平均 TPS 和平均首 Token 延迟，下方展示各模型的请求量占比以及请求量、Token 和缓存命中率趋势。 |
+| **Request logs** | 可按时间、模型和结果查单条请求。`Duration` 后显示 TPS 和首 Token 延迟（TTFT，毫秒）。可按开始时间切换排序，每页可显示 10、25、50 或 100 条，默认 25 条。 |
+| **Endpoints、Models** | 按接口或模型查看请求及结果。两页均提供请求量和 Token 消耗的占比及趋势图。Models 还按模型展示缓存命中率趋势。 |
+| **Outcomes** | 按请求结果查看数量、占比和最近一次请求时间，并查看各结果的请求量趋势。 |
+| **Performance** | 按模型查看 TPS、TTFT 的分位数和整体请求结果。点击模型可在弹窗中查看该模型在同一时段的结果占比及比率趋势。 |
+| **Quota Reset** | 查询账号剩余额度、下次重置时间和重置券。周时间轴对照额度已用比例与七天周期内已过去的时间。该页可在 SQLite 日志关闭时使用。 |
 
-Endpoints、Models、Outcomes 和 Performance 的成对图表在桌面端将环形图放在折线图左侧，在移动端放在折线图上方。环形图图例列出分组数值和占比，折线图使用与实线同色的复选框切换曲线。
+在 Usage、Endpoints、Models 或 Outcomes 页选择模型、接口或请求结果，可跳转到同一时段的请求日志，并带上所选条件。
 
-在触屏上点按或横滑折线图可查看采样点，松手后保留选中状态，点图表外可关闭提示框。分组较多时，可在提示框内滚动查看全部已选曲线的数值。环形图中心的数字和标签会按圆环内的可用空间自动调整字号。
+兑换重置券时，先在弹窗核对账号和券，确认后才提交给上游。兑换请求须来自同一面板来源并通过确认校验。查询配额或重置券以及兑换时，每次上游 HTTP 请求限时 8 秒，OAuth 刷新另行处理。
 
-Usage 和 Request logs 的统计卡片汇总全部匹配记录，展示总请求数及各结果数量、成功率、输入及缓存读取 Token、输出及推理 Token，以及按价格表估算的金额。总请求数包含取消和未结束的请求。成功率为成功数 ÷（成功数 + 失败数），分母为零时显示「—」。统计卡片和 Usage 模型表中的请求数和 Token 数达到千时使用 K/M/B 缩写，保留两位小数。
+#### 筛选与导出
 
-TPS 为 `（输出 Token 数 − 1）÷（总耗时 − 首 Token 延迟）`，计算时两项时间均以秒计。至少上报两个输出 Token，且首 Token 后的耗时大于零时才计算 TPS。Usage 的每项模型平均值使用该项有测量值的请求，缺少测量值时显示「—」。
+Usage、Request logs、Endpoints、Models 和 Performance 默认显示最近 24 小时。Outcomes 默认显示全部时间。时间选项包括全部时间、最近 1 小时、6 小时、24 小时、7 天、30 天和自定义范围。同一浏览器标签页内，带时间筛选的页面共享上次应用的时段，其他筛选按页面保存。「重置」清除共享时段并恢复当前页的默认筛选。
 
-日志分页、排序和导出沿用首次查询的结果快照，新写入的请求和随后发生的状态变化在重新查询时才会体现。涉及未结束请求的快照缓存在服务内存中，闲置 30 分钟、被淘汰或服务重启后会失效。翻页时若快照已失效，页面保留筛选并返回第一页，导出时会提示刷新。下载开始前，服务会先生成临时文件并释放 SQLite 读事务。
+自定义范围可在日历中选日期，也可输入 `YYYY-MM-DD` 或 `YYYY-MM-DD HH:MM:SS`，支持只填一端。时间按代理主机的本地时区解释。只填日期时，确认后保留日期格式，起点取当天零点，终点覆盖整天。填入截止时刻时，包含该秒内的全部请求。
+
+Usage 和 Request logs 可同时选择多个模型。点击「应用筛选」查看合计，选择「全部模型」清除模型限制。Request logs 导出 CSV 或复制 Markdown 时，会按当前排序包含全部匹配记录。
+
+日志分页、排序和导出沿用首次查询的结果快照。重新查询后可看到新请求及状态变化。含未结束请求的快照保存在服务内存中，闲置 30 分钟、被淘汰或服务重启后失效。翻页遇到失效快照会保留筛选并返回第一页，导出时会提示刷新。下载开始前，服务会生成临时文件并释放 SQLite 读事务。
+
+#### 统计口径
+
+- Usage 和 Request logs 的统计卡片汇总全部匹配记录，包含各结果数量、输入及缓存读取 Token、输出及推理 Token、成功率和估算金额。总请求数包含取消和未结束。成功率为成功数 ÷（成功数 + 失败数），分母为零时显示「—」。统计卡片和 Usage 模型表中的请求数和 Token 数达到千时使用 K/M/B 缩写，保留两位小数。
+- TPS 为 `（输出 Token 数 − 1）÷（总耗时 − 首 Token 延迟）`，时间按秒计。至少有两个输出 Token 且首 Token 后的耗时大于零才计算 TPS。Usage 按模型对 TPS 和首 Token 延迟分别取算术平均，每项仅使用有该项测量值的请求。页面用「—」表示缺少测量值。
+- Token 总量是已上报的输入与输出之和，输入已含缓存读取量。缓存命中率用缓存读取总量除以输入总量，只统计同时上报有效输入和缓存读取量的请求。Usage、Endpoints 和 Models 按同一口径计算 Token，Models 的缓存命中率按 Usage 的口径计算各时段和选定范围的总计。
+- Performance 分别取 TPS 和 TTFT 的有效样本，用线性插值计算 P50、P75、P90、P95 和 P99。环形图按成功、失败、取消展示已结束请求的占比。折线图的成功率和失败率以成功数加失败数为分母，取消率以全部已结束请求数为分母。
+- 金额使用内置价表或显式指定的价格文件估算，只合计可计价的请求。价格文件出错时，请求和配额统计仍可查询。金额显示及错误处理见[价格表与费用估算](#价格表与费用估算)。
+
+#### 界面与图表
+
+面板默认使用英语和亮色主题。顶栏可切换亮色或暗色，以及英语、简体中文、法语、德语、意大利语和日语，浏览器会保存这两项偏好。视口宽度在 740 px 及以下时，面板使用折叠导航、纵向明细表和单月日期选择器。 [桌面参考稿](UI-Design/DesktopUI/) · [手机参考稿](UI-Design/MobileUI/)
+
+趋势按代理主机本地时区的请求开始时间分组。Endpoints、Models、Outcomes 和 Performance 的成对图表中，环形图在桌面端位于折线图左侧，在移动端位于折线图上方。环形图图例列出分组数值和占比，中心标签随可用空间调整字号。Endpoints 和 Models 的请求量和 Token 趋势分别按对应总量排序，默认各显示最多八组。
+
+通过图例的彩色复选框可切换曲线。Usage 的 Token 图可单独显示总量、输入、缓存读取和输出，切换后仍有曲线可见时，提示框会保留采样点并更新数值。Performance 的整体视图和模型弹窗可独立切换各条结果比率曲线。
+
+鼠标悬停、点按或方向键可查看采样值，缺少测量值时显示「无数据」。触屏点按或横滑可选中采样点，松手后保留，点图表外关闭提示。分组较多时可在提示框内滚动。
 
 ### 价格表与费用估算
 
@@ -225,15 +249,29 @@ curl http://127.0.0.1:8317/v1/chat/completions \
 
 在相同请求中设置 `"stream": true` 可获得 `text/event-stream` 格式的 Chat Completion 块。`stream_options.include_usage: true` 会在结束块后、`[DONE]` 前增加一个空 `choices` 且带 `usage` 的标准 Usage 块。Chat 输入支持 `system`、`developer`、`user`、`assistant`、`tool` 消息，文本、图片、音频内容块和函数调用；`n` 仅支持 `1`。输出会拼接 Responses 的 `output_text`，并将 `function_call` 映射为 Chat 的 `tool_calls`。
 
-### 独立搜索与图像工具
+### 音频和图像接口
 
 | 功能 | `/v1` 路由 | 启用 `--codex` 后的路由 |
 | --- | --- | --- |
-| 联网搜索 | `POST /v1/alpha/search` | `POST /codex/alpha/search` |
+| 录音转写 | `POST /v1/audio/transcriptions` | — |
+| 实时转写 | `WS /v1/realtime?intent=transcription` | — |
+| WebSocket 语音对话 | `WS /v1/realtime?model=...` | — |
+| WebRTC 语音对话 | `POST /v1/realtime/calls` | — |
 | 图像生成 | `POST /v1/images/generations` | `POST /codex/images/generations` |
 | 图像编辑 | `POST /v1/images/edits` | `POST /codex/images/edits` |
 
-工具路由遵循各自前缀的认证规则，接受 Codex 格式的 JSON 请求，并按原字节转发请求和返回的 JSON。联网搜索使用 `commands.search_query`，图像生成使用 `model` 和 `prompt`，图像编辑在 JSON 的 `images` 数组中提供参考图。启用 SQLite 后会记录上游上报的用量。[请求示例](README_ZH.md#使用方法)
+`/v1` 入口使用本地 Key，浏览器也可通过 `realtime` 和 `openai-insecure-api-key.<本地 API Key>` 子协议完成 WebSocket 鉴权。代理使用已配置的 ChatGPT 登录凭证访问上游。两种 WebSocket 连接都计入定时重启的活跃请求数。
+
+- 录音转写接收含 `file` 和 `model` 的 multipart 表单，转发到 `/backend-api/transcribe`。实际转写模型由 ChatGPT 选择。结果支持 JSON 或纯文本。
+- 实时转写使用 `/backend-api/dictation/stream`，接受 Base64 编码的 24 kHz 单声道 PCM16LE。客户端手动提交每段录音，每段使用一个最长 5 分钟的上游会话，同一条客户端 WebSocket 可以继续转写下一段并沿用选定账号。
+- 两种语音对话都通过 `/backend-api/codex/realtime/calls` 建连。WebSocket 由代理在 24 kHz 单声道 PCM16LE 和上游 Opus 之间转换音频，WebRTC 则由客户端与上游直接交换媒体和 Realtime 事件。WebRTC 路由的 SQLite 成功状态对应建连响应。
+- 图像接口遵循各自前缀的鉴权规则，原样转发 Codex JSON 请求及上游响应。生成请求使用 `model` 和 `prompt`，编辑请求在 `images` 数组中提供参考图。启用 SQLite 后会记录上游上报的用量。
+
+[音频和图像接口调用示例](README_ZH.md#音频和图像接口)
+
+### 独立联网搜索
+
+`POST /v1/alpha/search` 和 `POST /codex/alpha/search` 遵循各自前缀的鉴权规则。查询放在 Codex JSON 的 `commands.search_query` 中，代理按原字节转发请求及上游响应。启用 SQLite 后会记录上游上报的用量。[联网搜索调用示例](README_ZH.md#web-search联网搜索)
 
 ## Codex 内置 OpenAI Provider
 
@@ -316,7 +354,7 @@ supports_standalone_web_search = true
 
 ## 上游认证与亲和性
 
-代理使用 `https://chatgpt.com/backend-api/codex` 作为上游。推理请求映射到 `/responses`，模型目录和独立工具使用各自对应的路径。代理替换客户端的 `Authorization` 和 `ChatGPT-Account-ID`，并保留客户端显式提供的 `session-id`、`thread-id`、`originator` 等非认证头。没有显式 `session-id` 时，若推理请求包含字符串 `prompt_cache_key`，代理将该值作为上游 `session-id`。
+推理、模型目录、独立工具和语音对话使用 `https://chatgpt.com/backend-api/codex`，录音与实时转写使用 `https://chatgpt.com/backend-api`。推理请求映射到 `/responses`。代理替换客户端的 `Authorization` 和 `ChatGPT-Account-ID`，并保留推理请求中客户端显式提供的 `session-id`、`thread-id`、`originator` 等非认证头。没有显式 `session-id` 时，若推理请求包含字符串 `prompt_cache_key`，代理将该值作为上游 `session-id`。
 
 多个 Auth File 按文件去重，再按 `prompt_cache_key` 优先、`session-id` 次之的顺序做稳定选择。两者均无时使用第一个文件。代理检查 JWT 是否将在 5 分钟内到期，没有 JWT 到期时间时依据 `last_refresh` 是否已超过 8 天判断。刷新前会获取认证文件旁的锁并重新读盘。若上游在尚未输出前返回 401，会先复用磁盘上的有效新令牌，必要时才刷新，然后重试一次。刷新请求一旦发出，调用方断开后仍会处理上游响应并写回收到的新令牌。
 
@@ -369,4 +407,4 @@ scripts/probe_fast.sh \
 
 ## 范围
 
-未提供用户系统、模型映射、通用参数修复、请求内容缓存、负载均衡或 WebSocket。聚合非流式请求的 SSE 时，如果流结束前缺少 `response.completed`，或收到 `response.failed`、`response.incomplete`、`error` 事件，代理返回 HTTP 502 聚合错误。超过聚合体积上限时返回 HTTP 413。
+未提供用户系统、模型映射、通用参数修复、请求内容缓存或负载均衡。聚合非流式请求的 SSE 时，如果流结束前缺少 `response.completed`，或收到 `response.failed`、`response.incomplete`、`error` 事件，代理返回 HTTP 502 聚合错误。超过聚合体积上限时返回 HTTP 413。

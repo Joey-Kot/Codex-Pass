@@ -1,7 +1,7 @@
 use axum::{
     Router,
     body::{Body, Bytes, to_bytes},
-    extract::Request,
+    extract::{Multipart, Request},
     http::{Method, StatusCode, header},
     response::{IntoResponse, Response},
     routing::post,
@@ -12,6 +12,7 @@ use codex_pass::{
     proxy::{Config, router},
     report::Store,
 };
+use reqwest::multipart::{Form, Part};
 use rusqlite::Connection;
 use serde_json::{Value, json};
 use std::{
@@ -22,6 +23,11 @@ use std::{
 use tempfile::TempDir;
 use tokio::net::TcpListener;
 use tower::ServiceExt;
+
+#[path = "proxy/realtime.rs"]
+mod realtime;
+#[path = "proxy/realtime_call.rs"]
+mod realtime_call;
 
 const SSE: &str = ": heartbeat\r\n\r\nevent: response.completed\r\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_1\",\"status\":\"completed\",\"model\":\"served-model\",\"output\":[{\"type\":\"message\",\"content\":[{\"type\":\"output_text\",\"text\":\"Hello\"}]}],\"usage\":{\"input_tokens\":13,\"input_tokens_details\":{\"cached_tokens\":0},\"output_tokens\":4}}}\r\n\r\n";
 const PAYLOAD: &str = "{\n  \"model\":\"asked-model\",\"prompt_cache_key\":\"test-cache\",\"store\":false,\"stream\":true,\"input\":[]\n}";
@@ -48,6 +54,27 @@ impl Fixture {
         debug: bool,
         max_body: usize,
     ) -> Self {
+        Self::with_upstream_path(mock, native, sqlite, debug, max_body, "").await
+    }
+    async fn with_upstream_path(
+        mock: Router,
+        native: bool,
+        sqlite: bool,
+        debug: bool,
+        max_body: usize,
+        path: &str,
+    ) -> Self {
+        Self::with_accounts(mock, native, sqlite, debug, max_body, path, &[]).await
+    }
+    async fn with_accounts(
+        mock: Router,
+        native: bool,
+        sqlite: bool,
+        debug: bool,
+        max_body: usize,
+        path: &str,
+        extra_accounts: &[&str],
+    ) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let upstream = format!("http://{}", listener.local_addr().unwrap());
         let task = tokio::spawn(async move { axum::serve(listener, mock).await.unwrap() });
@@ -59,8 +86,17 @@ impl Fixture {
             .redirect(reqwest::redirect::Policy::none())
             .build()
             .unwrap();
+        let mut files = vec![file];
+        for (index, account_id) in extra_accounts.iter().enumerate() {
+            let mut auth: Value =
+                serde_json::from_str(include_str!("../testdata/mock_auth.json")).unwrap();
+            auth["tokens"]["account_id"] = json!(account_id);
+            let file = dir.path().join(format!("auth-{index}.json"));
+            fs::write(&file, auth.to_string()).unwrap();
+            files.push(file);
+        }
         let pool =
-            Pool::with_endpoint(&[file], client.clone(), &format!("{upstream}/refresh")).unwrap();
+            Pool::with_endpoint(&files, client.clone(), &format!("{upstream}/refresh")).unwrap();
         let store = sqlite.then(|| Store::open(dir.path()).unwrap());
         let proxy = router(Config {
             keys: vec!["fixture-local-key".into()],
@@ -69,7 +105,7 @@ impl Fixture {
             client,
             max_body,
             timeout: Duration::from_secs(3),
-            upstream,
+            upstream: format!("{upstream}{path}"),
             store: store.clone(),
             debug: debug.then(|| Logger::open(&dir.path().join("debug.jsonl")).unwrap()),
         })
@@ -96,6 +132,174 @@ fn post_to(path: &str, body: impl Into<Body>) -> Request {
 }
 async fn bytes(r: Response) -> Bytes {
     to_bytes(r.into_body(), usize::MAX).await.unwrap()
+}
+
+const AUDIO: &[u8] = b"RIFF\x00\x01\xffWAVE fixture audio";
+const TRANSCRIPT: &str = "这是一段测试录音。";
+
+fn audio_form() -> Form {
+    Form::new()
+        .part(
+            "file",
+            Part::bytes(AUDIO)
+                .file_name("clip.wav")
+                .mime_str("audio/wav")
+                .unwrap(),
+        )
+        .text("model", "whisper-1")
+}
+
+fn transcription_request(form: Form) -> Request {
+    Request::post("/v1/audio/transcriptions")
+        .header(header::AUTHORIZATION, "Bearer fixture-local-key")
+        .header(
+            header::CONTENT_TYPE,
+            format!("multipart/form-data; boundary={}", form.boundary()),
+        )
+        .body(Body::from_stream(form.into_stream()))
+        .unwrap()
+}
+
+#[tokio::test]
+async fn transcription_reuses_chatgpt_auth_and_returns_json_or_text() {
+    let mock = Router::new()
+        .route(
+            "/backend-api/transcribe",
+            post(
+                |headers: axum::http::HeaderMap, mut form: Multipart| async move {
+                    assert_eq!(headers["chatgpt-account-id"], "test-account");
+                    assert_eq!(headers["session-id"], "speech-session");
+                    assert_eq!(headers[header::ACCEPT], "application/json");
+                    assert!(!headers.contains_key(header::COOKIE));
+                    let file = form.next_field().await.unwrap().unwrap();
+                    assert_eq!(file.name(), Some("file"));
+                    assert_eq!(file.file_name(), Some("clip.wav"));
+                    assert_eq!(file.content_type(), Some("audio/wav"));
+                    assert_eq!(file.bytes().await.unwrap(), AUDIO);
+                    for (name, value) in [
+                        ("language", "zh"),
+                        ("prompt", "fixture transcription prompt"),
+                        ("temperature", "0"),
+                    ] {
+                        let field = form.next_field().await.unwrap().unwrap();
+                        assert_eq!(field.name(), Some(name));
+                        assert_eq!(field.text().await.unwrap(), value);
+                    }
+                    assert!(form.next_field().await.unwrap().is_none());
+                    let cookie = [(header::SET_COOKIE, "upstream-cookie=hidden")];
+                    match headers[header::AUTHORIZATION].to_str().unwrap() {
+                        "Bearer test-access" => (StatusCode::UNAUTHORIZED, cookie).into_response(),
+                        "Bearer refreshed-access" => (
+                            cookie,
+                            axum::Json(json!({"text":TRANSCRIPT, "upstream_metadata":"ignored"})),
+                        )
+                            .into_response(),
+                        _ => panic!("unexpected upstream bearer"),
+                    }
+                },
+            ),
+        )
+        .route(
+            "/refresh",
+            post(|| async { axum::Json(json!({"access_token":"refreshed-access"})) }),
+        );
+    let f = Fixture::with_upstream_path(mock, false, true, true, 4096, "/backend-api/codex/").await;
+    for response_format in [None, Some("text")] {
+        let mut form = audio_form()
+            .text("language", "zh")
+            .text("prompt", "fixture transcription prompt")
+            .text("temperature", "0");
+        if let Some(response_format) = response_format {
+            form = form
+                .text("response_format", response_format)
+                .text("stream", "false");
+        }
+        let mut request = transcription_request(form);
+        request
+            .headers_mut()
+            .insert("session-id", "speech-session".parse().unwrap());
+        request
+            .headers_mut()
+            .insert("chatgpt-account-id", "caller-account".parse().unwrap());
+        request
+            .headers_mut()
+            .insert(header::COOKIE, "caller-cookie=ignored".parse().unwrap());
+        let response = f.request(request).await;
+        assert_eq!(response.status(), StatusCode::OK);
+        assert!(!response.headers().contains_key(header::SET_COOKIE));
+        if response_format.is_some() {
+            assert_eq!(
+                response.headers()[header::CONTENT_TYPE],
+                "text/plain; charset=utf-8"
+            );
+            assert_eq!(bytes(response).await, TRANSCRIPT.as_bytes());
+        } else {
+            assert_eq!(response.headers()[header::CONTENT_TYPE], "application/json");
+            assert_eq!(
+                serde_json::from_slice::<Value>(&bytes(response).await).unwrap(),
+                json!({"text":TRANSCRIPT})
+            );
+        }
+    }
+    let recorded: i64 = f
+        .db()
+        .query_row(
+            "SELECT count(*) FROM request_logs
+             WHERE endpoint = 'audio/transcriptions' AND model = 'whisper-1' AND outcome = 'success'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(recorded, 2);
+    let log = tokio::time::timeout(Duration::from_secs(2), async {
+        loop {
+            let log = fs::read_to_string(f.dir.path().join("debug.jsonl")).unwrap();
+            if log.matches("REQUEST_SUMMARY").count() == 2 {
+                break log;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    for private in [
+        "fixture audio",
+        "fixture transcription prompt",
+        TRANSCRIPT,
+        "upstream-cookie",
+        "refreshed-access",
+    ] {
+        assert!(!log.contains(private));
+    }
+}
+
+#[tokio::test]
+async fn transcription_validates_multipart_before_forwarding() {
+    let f = Fixture::new(Router::new(), false, false, 2048).await;
+    let mut unauthorized = transcription_request(audio_form());
+    unauthorized.headers_mut().remove(header::AUTHORIZATION);
+    assert_eq!(
+        f.request(unauthorized).await.status(),
+        StatusCode::UNAUTHORIZED
+    );
+    let malformed = post_to("/v1/audio/transcriptions", "{}");
+    assert_eq!(f.request(malformed).await.status(), StatusCode::BAD_REQUEST);
+    for form in [
+        Form::new().text("model", "whisper-1"),
+        audio_form().text("model", "duplicate"),
+        audio_form().text("stream", "true"),
+        audio_form().text("response_format", "verbose_json"),
+    ] {
+        assert_eq!(
+            f.request(transcription_request(form)).await.status(),
+            StatusCode::BAD_REQUEST
+        );
+    }
+    let oversized = audio_form().text("prompt", "a".repeat(2048));
+    assert_eq!(
+        f.request(transcription_request(oversized)).await.status(),
+        StatusCode::PAYLOAD_TOO_LARGE
+    );
 }
 
 #[tokio::test]

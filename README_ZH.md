@@ -2,7 +2,7 @@
 
 [English](README.md) | 简体中文
 
-Codex-Pass 是一个使用 ChatGPT 账户凭据访问 Codex 模型的本地代理。它为兼容 OpenAI API 的客户端提供 Responses 和 Chat Completions 接口，也支持官方 Codex 客户端通过内置 OpenAI Provider 接入。代理可转发独立联网搜索、图像生成和图像编辑请求，并自动刷新令牌。通过命令行可以查询各账户的周配额和模型目录、查看或兑换重置券，并从 SQLite 请求日志生成用量报表。
+Codex-Pass 是一个使用 ChatGPT 账户凭据访问 Codex 模型的本地代理。它为兼容 OpenAI API 的客户端提供 Responses 和 Chat Completions 接口，也支持官方 Codex 客户端通过内置 OpenAI Provider 接入。代理提供录音转写和实时语音对话，也可转发独立联网搜索、图像生成和图像编辑请求，并自动刷新令牌。通过命令行可以查询各账户的周配额和模型目录、查看或兑换重置券，并从 SQLite 请求日志生成用量报表。
 
 ## 下载
 
@@ -19,7 +19,7 @@ Codex-Pass 是一个使用 ChatGPT 账户凭据访问 Codex 模型的本地代�
 
 ### API 路由
 
-两个入口可以在同一个代理进程中使用。Codex-Pass 会用代理配置的认证文件向上游发起请求。
+两个入口可以在同一个代理进程中使用。Codex-Pass 会用代理配置的认证文件向上游发起请求。 [音频和图像接口及示例](#音频和图像接口)
 
 | Base URL | 适用客户端 | 访问方式 |
 | --- | --- | --- |
@@ -103,23 +103,198 @@ curl http://127.0.0.1:8317/v1/alpha/search \
 JSON
 ```
 
-#### Image Generation（图像生成）
+联网搜索遵循各自路由前缀的鉴权规则。代理原样转发 Codex JSON，启用 SQLite 日志时会记录上游上报的 Token 用量。
 
-通过 `POST /v1/images/generations` 或 `POST /codex/images/generations` 根据文字生成图片。在 JSON 中指定图像模型和 `prompt`。上游返回的图片数据可从 `data[].b64_json` 读取。
+#### 健康检查（`GET /healthz`）
+
+用无需认证的 `GET /healthz` 做存活探测。本地 HTTP 服务正常响应时返回 HTTP 200 和 `{"status":"ok"}`。
 
 ```bash
-curl http://127.0.0.1:8317/v1/images/generations \
+curl --fail --silent --show-error http://127.0.0.1:8317/healthz
+```
+
+### 音频和图像接口
+
+| 功能 | 接口 |
+| --- | --- |
+| [录音转写](#录音转写) | `POST /v1/audio/transcriptions` |
+| [实时转写](#实时转写) | `WS /v1/realtime?intent=transcription` |
+| [WebSocket 语音对话](#websocket-语音对话) | `WS /v1/realtime?model=...` |
+| [WebRTC 语音对话](#webrtc-语音对话) | `POST /v1/realtime/calls` |
+| [图像生成](#图像生成) | `POST /v1/images/generations` · `POST /codex/images/generations` |
+| [图像编辑](#图像编辑) | `POST /v1/images/edits` · `POST /codex/images/edits` |
+
+这六项功能都使用代理配置的 ChatGPT 登录凭证。示例使用默认监听地址，将 `sk-local-secret` 换成本地 API Key。启用 `--codex` 后，图像请求也可以走 `/codex` 入口。把示例路径里的 `/v1` 换成 `/codex`，并去掉本地鉴权头。
+
+#### 录音转写
+
+用 multipart 表单上传录音，填写 `file` 和 `model`。实际转写模型由 ChatGPT 选择。可选的 `language`、`prompt` 和 `temperature` 会转发给上游。
+
+```bash
+curl --fail-with-body http://127.0.0.1:8317/v1/audio/transcriptions \
+  -H 'Authorization: Bearer sk-local-secret' \
+  -F 'file=@clip.wav' \
+  -F 'model=gpt-transcribe'
+```
+
+默认返回 `{"text":"..."}`，设置 `response_format=text` 可返回纯文本。文件受代理的请求体上限约束。请求流式输出、时间戳、说话人标注或字幕格式会收到 HTTP 400。日志记录请求元数据和结果。
+
+#### 实时转写
+
+用 `input_audio_buffer.append` 分段发送 Base64 编码的 24 kHz 单声道 PCM16LE，录音结束后发送 `input_audio_buffer.commit`。下面的示例每次发送 40 毫秒音频，同时接收并显示转写增量。两个 WebSocket 示例都读取 `input.wav`。先准备一段短录音，并在虚拟环境中安装 Python 客户端。
+
+```bash
+python3 -m venv .venv
+.venv/bin/python -m pip install 'websockets>=14'
+ffmpeg -i clip.wav -ar 24000 -ac 1 -c:a pcm_s16le input.wav
+```
+
+浏览器可以使用 `realtime` 和 `openai-insecure-api-key.<本地 API Key>` 两个 WebSocket 子协议完成握手鉴权。
+
+将示例保存为 `transcribe_ws.py`，运行 `.venv/bin/python transcribe_ws.py`。
+
+```python
+import asyncio
+import json
+import wave
+from base64 import b64encode
+
+from websockets.asyncio.client import connect
+
+
+async def main():
+    url = "ws://127.0.0.1:8317/v1/realtime?intent=transcription"
+    headers = {"Authorization": "Bearer sk-local-secret"}
+    async with connect(url, additional_headers=headers) as ws:
+        await ws.send(json.dumps({
+            "type": "session.update",
+            "session": {"type": "transcription"},
+        }))
+
+        async def upload():
+            with wave.open("input.wav", "rb") as recording:
+                while chunk := recording.readframes(960):
+                    await ws.send(json.dumps({
+                        "type": "input_audio_buffer.append",
+                        "audio": b64encode(chunk).decode("ascii"),
+                    }))
+                    await asyncio.sleep(0.04)
+            await ws.send(json.dumps({"type": "input_audio_buffer.commit"}))
+
+        async def receive():
+            async for raw in ws:
+                event = json.loads(raw)
+                kind = event["type"]
+                if kind == "conversation.item.input_audio_transcription.delta":
+                    print(event["delta"], end="", flush=True)
+                elif kind == "conversation.item.input_audio_transcription.completed":
+                    print("\nFinal transcript:", event["transcript"])
+                    return
+                elif kind in {"error", "conversation.item.input_audio_transcription.failed"}:
+                    raise RuntimeError(event["error"]["message"])
+            raise RuntimeError("Connection closed before transcription completed")
+
+        await asyncio.gather(upload(), receive())
+
+
+asyncio.run(main())
+```
+
+最终文字见 `conversation.item.input_audio_transcription.completed`。每段上游听写会话有效期为 5 分钟，同一条 WebSocket 可以继续转写下一段。完成事件里的时长按该段实际发送的音频计算。会话接受转写模型名以兼容 SDK，实际模型由 ChatGPT 选择。[实时转写协议](https://developers.openai.com/api/docs/guides/realtime-transcription)
+
+#### WebSocket 语音对话
+
+代理建立上游 Codex WebRTC 通话，再通过客户端 WebSocket 转发音频和事件。代理主机需要能通过 UDP 访问上游媒体端点。下面的示例提交 `input.wav`，请求模型回答，并把回复音频保存为 `reply.wav`。将示例保存为 `voice_ws.py`，运行 `.venv/bin/python voice_ws.py`。
+
+```python
+import json
+import wave
+from base64 import b64decode, b64encode
+from time import sleep
+
+from websockets.sync.client import connect
+
+
+url = "ws://127.0.0.1:8317/v1/realtime?model=gpt-realtime-1.5"
+headers = {"Authorization": "Bearer sk-local-secret"}
+with connect(url, additional_headers=headers) as ws:
+    def send(kind, **fields):
+        ws.send(json.dumps({"type": kind, **fields}))
+
+    def receive():
+        event = json.loads(ws.recv(timeout=30))
+        if event["type"] == "error":
+            raise RuntimeError(event["error"]["message"])
+        return event
+
+    pcm = {"type": "audio/pcm", "rate": 24000}
+    send("session.update", session={
+        "type": "realtime",
+        "output_modalities": ["audio"],
+        "audio": {
+            "input": {"format": pcm, "turn_detection": None},
+            "output": {"format": pcm},
+        },
+    })
+    while receive()["type"] != "session.updated":
+        pass
+
+    with wave.open("input.wav", "rb") as recording:
+        while chunk := recording.readframes(960):
+            send("input_audio_buffer.append", audio=b64encode(chunk).decode("ascii"))
+            sleep(0.04)
+    send("input_audio_buffer.commit")
+    send("response.create")
+
+    with wave.open("reply.wav", "wb") as reply:
+        reply.setnchannels(1)
+        reply.setsampwidth(2)
+        reply.setframerate(24000)
+        while True:
+            event = receive()
+            if event["type"] == "response.output_audio.delta":
+                reply.writeframesraw(b64decode(event["delta"]))
+            elif event["type"] == "response.output_audio_transcript.done":
+                print(event["transcript"])
+            elif event["type"] == "response.done":
+                if event["response"]["status"] != "completed":
+                    raise RuntimeError(f"Response {event['response']['status']}")
+                break
+```
+
+实时播放时，可把 `response.output_audio.delta` 的音频增量依次交给播放器，最终字幕见 `response.output_audio_transcript.done`。将 `session.audio.input.turn_detection` 设为 `{"type":"server_vad"}` 后，服务端会自动断句、提交音频并发起回复。[Realtime WebSocket 指南](https://developers.openai.com/api/docs/guides/voice-websockets)
+
+#### WebRTC 语音对话
+
+用带双向音轨和 `oai-events` 数据通道的 WebRTC 连接生成 SDP offer。等 ICE 候选收集完成后，将本地 SDP 保存为 `offer.sdp`，并保持该连接打开。下面用 multipart 表单提交 offer 和会话配置。
+
+```bash
+curl --fail-with-body -D - -o answer.sdp \
+  -H 'Authorization: Bearer sk-local-secret' \
+  -F 'sdp=<offer.sdp;type=application/sdp' \
+  -F 'session={"type":"realtime","model":"gpt-realtime-1.5"};type=application/json' \
+  http://127.0.0.1:8317/v1/realtime/calls
+```
+
+也可以直接提交 `application/sdp` 请求体。默认模型为 `gpt-realtime-1.5`。Codex-Pass 向 `/backend-api/codex/realtime/calls` 建连并记录建连结果。成功时返回 HTTP 201、SDP answer，以及含通话 ID 的 `Location` 响应头。把 `answer.sdp` 作为远端描述应用到生成 offer 的连接，客户端便可直接通过 WebRTC 与上游收发音频和 Realtime 事件。[OpenAI WebRTC 指南](https://developers.openai.com/api/docs/guides/voice-webrtc?voice-api=realtime)
+
+#### 图像生成
+
+在 JSON 中指定图像模型和 `prompt`。上游返回 Base64 图像时，可从 `data[].b64_json` 读取。
+
+```bash
+curl --fail-with-body http://127.0.0.1:8317/v1/images/generations \
   -H 'Authorization: Bearer sk-local-secret' \
   -H 'Content-Type: application/json' \
   --data '{"model":"gpt-image-2","prompt":"雪林中的一只红狐"}'
 ```
 
-#### Image Editing（图像编辑）
+#### 图像编辑
 
-通过 `POST /v1/images/edits` 或 `POST /codex/images/edits` 修改参考图。在 Codex JSON 请求中，将编辑要求放入 `prompt`，参考图放入 `images` 数组。下面的命令会读取当前目录中的 `reference.png` 并将它作为数据 URL 提交。
+在 Codex JSON 中将编辑要求放入 `prompt`，参考图放入 `images` 数组。下面读取当前目录中的 `reference.png`，将它作为数据 URL 提交。
 
 ```bash
-curl http://127.0.0.1:8317/v1/images/edits \
+curl --fail-with-body http://127.0.0.1:8317/v1/images/edits \
   -H 'Authorization: Bearer sk-local-secret' \
   -H 'Content-Type: application/json' \
   --data-binary @- <<EOF
@@ -133,15 +308,7 @@ curl http://127.0.0.1:8317/v1/images/edits \
 EOF
 ```
 
-联网搜索、图像生成和图像编辑遵循各自路由前缀的认证规则。代理原样转发 Codex JSON 请求和响应。启用 SQLite 日志后，代理会记录上游返回的 Token 用量。
-
-#### 健康检查（`GET /healthz`）
-
-用无需认证的 `GET /healthz` 做存活探测。本地 HTTP 服务正常响应时返回 HTTP 200 和 `{"status":"ok"}`。
-
-```bash
-curl --fail --silent --show-error http://127.0.0.1:8317/healthz
-```
+两个图像接口均原样转发 Codex JSON 请求和上游响应。启用 SQLite 日志后，代理会记录上游上报的 Token 用量。
 
 ### 命令行启动
 
@@ -195,33 +362,27 @@ export CODEXPASS_DEBUG=./proxy.jsonl
 
 ### 网页日志查询
 
-启动代理前设置以下环境变量即可开启网页面板。面板以只读方式打开 SQLite 请求日志。
+启动代理前设置以下环境变量，开启网页面板和 SQLite 请求日志。
 
 ```bash
 export CODEXPASS_WEB_ENABLE=true
-export CODEXPASS_WEB_LISTEN="127.0.0.1:8888"
 export CODEXPASS_SQLITE=./usage
 ```
 
-在浏览器打开 [Codex-Pass 面板](http://127.0.0.1:8888/)。请求日志、Usage、Models、Endpoints 和 Performance 页默认显示最近 24 小时的数据。Outcomes 页默认显示全部时间，也支持按时段筛选。筛选可选择「近 6 小时」或「全部时间」等范围。同一浏览器标签页内，带时间选择器的页面共享上次应用的时间范围，其他筛选条件按页面保存。点击「重置」会清除共享时段，并恢复当前页的默认筛选。在 Usage、Models、Endpoints 或 Outcomes 页点击模型、接口或请求结果，可查看同一时间范围内的请求日志。选择 **Custom range**，可以在日历中选取日期，或直接输入精确到秒的起止时间，也可以只填一端。时间使用代理所在机器的本地时区，截止时间包含所选秒内的全部请求。只填日期时，起点取当天零点，终点包含当天最后一秒。请求日志和 Usage 都支持多选模型，点击「应用筛选」即可查看所选模型的合计数据。选择「全部模型」可清除模型限制。两个页面的统计栏均汇总全部匹配记录，依次展示请求总数和各状态数量、输入与缓存 Token、输出与推理 Token、按价格表估算的金额以及成功率。CSV 导出和 **Copy as Markdown** 均按当前排序导出全部匹配记录，后者将 Markdown 表格复制到剪贴板。面板的成功率为成功数 ÷（成功数 + 失败数），总请求数仍包含取消和未结束的请求。成功数和失败数均为零时，成功率显示为「—」。表格可切换排序、调整每页条数和翻页。
+启动后打开 [本地面板](http://127.0.0.1:8888/)。面板默认只监听本机，无需登录，以只读方式查询 SQLite 日志。
 
-Overview 展示过去 24 小时的请求数、各模型的请求成功率，以及过去 24 小时和全部历史记录的累计消耗等价金额。网页面板和命令行报表默认按内置价格估算金额。显式指定的价格文件无法读取或格式有误时，金额卡片会提示检查文件，服务日志会记录原因。遇到模型缺价、Token 用量缺失或无效时，仅合计可计价的请求，并标注为部分估算。额度区按账号列出上游返回的各个 Codex 配额周期，显示剩余百分比和下次重置时间。
+| 页面 | 功能 | 预览 |
+| --- | --- | --- |
+| Overview（概览） | 请求量，各模型成功率，费用估算，账号剩余额度和重置时间 | <a href="UI-Design/DesktopUI/Overview.light.svg"><img src="UI-Design/DesktopUI/Overview.light.svg" alt="Overview（概览）预览" width="260"></a> |
+| Usage（用量） | 多条件筛选，按模型汇总 Token，平均 TPS 和首 Token 延迟，请求量和 Token 用量趋势，缓存命中率 | <a href="UI-Design/DesktopUI/Usage.light.svg"><img src="UI-Design/DesktopUI/Usage.light.svg" alt="Usage（用量）预览" width="260"></a> |
+| Request logs（请求日志） | 请求明细（默认最近 24 小时），按时间、模型和结果筛选，TPS 和首 Token 延迟，导出 CSV，复制为 Markdown | <a href="UI-Design/DesktopUI/Request%20logs.light.svg"><img src="UI-Design/DesktopUI/Request%20logs.light.svg" alt="Request logs（请求日志）预览" width="260"></a> |
+| Endpoints（端点） | 按接口汇总请求量和 Token，查看请求结果分布，查看用量趋势，跳转到对应的请求日志 | <a href="UI-Design/DesktopUI/Endpoints.light.svg"><img src="UI-Design/DesktopUI/Endpoints.light.svg" alt="Endpoints（端点）预览" width="260"></a> |
+| Models（模型） | 按模型汇总请求量和 Token，查看请求结果分布，查看用量和缓存命中率趋势，跳转到对应的请求日志 | <a href="UI-Design/DesktopUI/Models.light.svg"><img src="UI-Design/DesktopUI/Models.light.svg" alt="Models（模型）预览" width="260"></a> |
+| Outcomes（请求结果） | 各结果的请求量和占比，最近一次请求时间，请求量趋势，跳转到对应的请求日志 | <a href="UI-Design/DesktopUI/Outcomes.light.svg"><img src="UI-Design/DesktopUI/Outcomes.light.svg" alt="Outcomes（请求结果）预览" width="260"></a> |
+| Performance（性能） | 各模型的 TPS 和首 Token 延迟分位数，请求结果占比和比率趋势，单个模型的明细 | <a href="UI-Design/DesktopUI/Performance.light.svg"><img src="UI-Design/DesktopUI/Performance.light.svg" alt="Performance（性能）预览" width="260"></a> |
+| Quota Reset（额度重置） | 账号剩余额度和重置时间，周额度时间轴，兑换重置券（可在 SQLite 日志关闭时使用） | <a href="UI-Design/DesktopUI/Quota%20Reset.light.svg"><img src="UI-Design/DesktopUI/Quota%20Reset.light.svg" alt="Quota Reset（额度重置）预览" width="260"></a> |
 
-Usage 页可组合筛选时间、模型、接口和请求结果，查看所选请求的 Token 用量合计及模型明细。点击模型名可查看同一组条件下的请求日志。顶栏可选择英语、简体中文、法语、德语、意大利语或日语，也可切换明暗主题。首次打开时默认使用英语和亮色，浏览器会记住这两项选择。面板读取 `--codexpass-sqlite` 或 `CODEXPASS_SQLITE` 指定的数据库。未启用 SQLite 日志时，页面会显示配置提示。
-
-请求日志在 Duration 后显示输出速度（TPS）和首 Token 延迟（TTFT）。首 Token 延迟以毫秒计，从代理开始处理请求算到收到首个非空输出增量，包括推理内容和工具参数。TPS 为 `（输出 Token 数 − 1）÷（总耗时 − 首 Token 延迟）`，时间按秒计算。至少有两个输出 Token 且首 Token 后的耗时大于零时才计算 TPS。Usage 按当前筛选条件对每个模型的两项指标分别取算术平均。数据库升级后，旧记录的 `first_token_ms` 保持 `NULL`。页面用 **—** 表示缺少测量值。
-
-模型明细下方的环形图展示筛选范围内各模型的请求量和占比。三张折线图分别展示请求量、Token 消耗和缓存命中率，按代理本地时区的请求开始时间汇总。Token 图支持单独显示或组合显示总量、输入、缓存读取和输出。总量为已上报的输入与输出之和，输入已包含缓存读取量。缓存命中率仅统计同时上报有效输入和缓存读取量的请求，用缓存读取总量除以输入总量。悬停、点按或使用方向键可查看具体数值。没有测量值的时段显示「无数据」。
-
-Endpoints、Models 和 Outcomes 分别按接口、模型和请求结果展示所选时段的请求量占比和变化趋势。Endpoints 和 Models 还展示 Token 消耗占比和变化趋势，Token 总量与 Usage 采用同一口径。每组图表的环形图在桌面端位于折线图左侧，在移动端位于折线图上方。
-
-Models 还按模型展示**缓存命中率趋势**，各时段和整个筛选范围均采用与 Usage 相同的计算方式。这些页面的折线图可通过与曲线同色的复选框单独显示或隐藏各条实线。请求量和 Token 消耗趋势分别按请求总量和 Token 总量排序，默认各显示最多八组。
-
-Performance 页按模型展示 TPS 和首 Token 延迟（毫秒）的 P50、P75、P90、P95、P99。两项指标分别使用有测量值的请求，按线性插值计算分位数。环形图展示成功、失败和取消在已结束请求中的占比。折线图按时段展示比率，成功率和失败率的分母是成功数加失败数，取消率的分母是全部已结束请求数。点击模型名可在弹窗中查看该模型在同一时间范围内的两张图。整体和模型详情都可通过彩色复选框单独切换各条比率曲线。
-
-Quota Reset（额度重置）按账号显示剩余额度和下次重置时间。周时间轴对照显示本周额度的已用比例和七天周期内已经过的时间比例。选择重置券后，可在弹窗中核对账号和券的信息，确认后才向上游账号提交兑换。此页无需开启 SQLite 日志。
-
-面板通过 HTTP 提供，无需登录，默认只监听本机回环地址。通过带认证的反向代理远程访问时，将转发的 `Host` 设为回环监听地址。
+[筛选规则、统计口径、导出及远程访问](Agents.md#网页日志查询)
 
 ### 使用 systemd
 
@@ -350,7 +511,7 @@ codex-pass [COMMAND] --help
 
 ## 从源码构建
 
-使用 Rust 1.99.1 和本平台的 C 编译工具链。Cargo 会一并编译 SQLite 和 zstd。 [工具链配置](rust-toolchain.toml)
+使用 Rust 1.99.1、CMake 3.16 或更高版本，以及本平台的 C 编译工具链。Cargo 会一并编译 SQLite、zstd 和 Opus。[工具链配置](rust-toolchain.toml)
 
 ```bash
 git clone https://github.com/Joey-Kot/Codex-Pass.git

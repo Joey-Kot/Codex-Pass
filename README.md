@@ -2,7 +2,7 @@
 
 English | [简体中文](README_ZH.md)
 
-Codex-Pass is a local proxy that uses ChatGPT credentials to access Codex models. It serves OpenAI-compatible Responses and Chat Completions clients and supports the official Codex client through its built-in OpenAI provider. It forwards standalone web search, image generation, and image editing requests and refreshes credentials automatically. The CLI can check weekly quotas, list and redeem reset credits, inspect account model catalogs, and build usage reports from SQLite logs.
+Codex-Pass is a local proxy that uses ChatGPT credentials to access Codex models. It serves OpenAI-compatible Responses and Chat Completions clients and supports the official Codex client through its built-in OpenAI provider. It supports transcription and realtime voice, forwards standalone web search and image requests, and refreshes credentials automatically. The CLI can check weekly quotas, list and redeem reset credits, inspect account model catalogs, and build usage reports from SQLite logs.
 
 ## Downloads
 
@@ -19,7 +19,7 @@ Codex-Pass is a local proxy that uses ChatGPT credentials to access Codex models
 
 ### API routes
 
-Both base URLs can run in the same proxy. Codex-Pass uses its configured auth files for upstream requests on either route.
+Both base URLs can run in the same proxy. Codex-Pass uses its configured auth files for upstream requests on either route. [Audio and image API routes and examples](#audio-and-image-apis)
 
 | Base URL | Use it with | Access |
 | --- | --- | --- |
@@ -103,12 +103,187 @@ curl http://127.0.0.1:8317/v1/alpha/search \
 JSON
 ```
 
-#### Image Generation
+Web Search follows the authentication rules for its route prefix. The proxy forwards Codex JSON and records upstream-reported token counts when SQLite logging is enabled.
 
-Use `POST /v1/images/generations` or `POST /codex/images/generations` to create an image from a text prompt. Send a Codex image model and a `prompt` in the JSON body. The upstream can return image data in `data[].b64_json`.
+#### Health check (`GET /healthz`)
+
+Use an unauthenticated `GET /healthz` for a local liveness probe. The proxy returns HTTP 200 with `{"status":"ok"}` when its HTTP listener is responding.
 
 ```bash
-curl http://127.0.0.1:8317/v1/images/generations \
+curl --fail --silent --show-error http://127.0.0.1:8317/healthz
+```
+
+### Audio and image APIs
+
+| Feature | Route |
+| --- | --- |
+| [Audio transcription](#audio-transcription) | `POST /v1/audio/transcriptions` |
+| [Realtime transcription](#realtime-transcription) | `WS /v1/realtime?intent=transcription` |
+| [Realtime WebSocket voice conversation](#realtime-websocket-voice-conversation) | `WS /v1/realtime?model=...` |
+| [WebRTC voice conversation](#webrtc-voice-conversation) | `POST /v1/realtime/calls` |
+| [Image Generation](#image-generation) | `POST /v1/images/generations` · `POST /codex/images/generations` |
+| [Image Editing](#image-editing) | `POST /v1/images/edits` · `POST /codex/images/edits` |
+
+All six features use the ChatGPT credentials configured in the proxy. The examples use the default listener. Replace `sk-local-secret` with your local key. With `--codex` enabled, use the same image requests by replacing `/v1` with `/codex` and omitting the local authorization header.
+
+#### Audio transcription
+
+Upload a recording as multipart form data with `file` and `model`. ChatGPT selects the transcription model. Optional `language`, `prompt`, and `temperature` fields are forwarded upstream.
+
+```bash
+curl --fail-with-body http://127.0.0.1:8317/v1/audio/transcriptions \
+  -H 'Authorization: Bearer sk-local-secret' \
+  -F 'file=@clip.wav' \
+  -F 'model=gpt-transcribe'
+```
+
+The default response is `{"text":"..."}`. Set `response_format=text` for plain text. The upload is subject to the configured request body limit. Requests for streaming output, timestamps, speaker labels, or subtitles receive HTTP 400. Logs record request metadata and outcomes.
+
+#### Realtime transcription
+
+Send Base64-encoded 24 kHz mono PCM16LE chunks in `input_audio_buffer.append` and finish each recording with `input_audio_buffer.commit`. The script below uploads a recording in 40 ms chunks while reading interim events. Both WebSocket examples read `input.wav`. Prepare a short clip and install the Python client in a virtual environment.
+
+```bash
+python3 -m venv .venv
+.venv/bin/python -m pip install 'websockets>=14'
+ffmpeg -i clip.wav -ar 24000 -ac 1 -c:a pcm_s16le input.wav
+```
+
+Browser WebSocket clients can authenticate to either WebSocket endpoint using the `realtime` and `openai-insecure-api-key.<local-api-key>` subprotocols.
+
+Save the example as `transcribe_ws.py` and run `.venv/bin/python transcribe_ws.py`.
+
+```python
+import asyncio
+import json
+import wave
+from base64 import b64encode
+
+from websockets.asyncio.client import connect
+
+
+async def main():
+    url = "ws://127.0.0.1:8317/v1/realtime?intent=transcription"
+    headers = {"Authorization": "Bearer sk-local-secret"}
+    async with connect(url, additional_headers=headers) as ws:
+        await ws.send(json.dumps({
+            "type": "session.update",
+            "session": {"type": "transcription"},
+        }))
+
+        async def upload():
+            with wave.open("input.wav", "rb") as recording:
+                while chunk := recording.readframes(960):
+                    await ws.send(json.dumps({
+                        "type": "input_audio_buffer.append",
+                        "audio": b64encode(chunk).decode("ascii"),
+                    }))
+                    await asyncio.sleep(0.04)
+            await ws.send(json.dumps({"type": "input_audio_buffer.commit"}))
+
+        async def receive():
+            async for raw in ws:
+                event = json.loads(raw)
+                kind = event["type"]
+                if kind == "conversation.item.input_audio_transcription.delta":
+                    print(event["delta"], end="", flush=True)
+                elif kind == "conversation.item.input_audio_transcription.completed":
+                    print("\nFinal transcript:", event["transcript"])
+                    return
+                elif kind in {"error", "conversation.item.input_audio_transcription.failed"}:
+                    raise RuntimeError(event["error"]["message"])
+            raise RuntimeError("Connection closed before transcription completed")
+
+        await asyncio.gather(upload(), receive())
+
+
+asyncio.run(main())
+```
+
+The final text comes from `conversation.item.input_audio_transcription.completed`. Each turn gets a five-minute upstream dictation session. The same WebSocket accepts subsequent turns. The duration in the completion event is calculated from the audio sent for that turn. The session accepts a transcription model name for SDK compatibility. ChatGPT selects the actual model. [Realtime transcription protocol](https://developers.openai.com/api/docs/guides/realtime-transcription)
+
+#### Realtime WebSocket voice conversation
+
+The proxy creates a Codex WebRTC call upstream and relays audio and events over the client WebSocket. The proxy host needs UDP connectivity to the upstream media endpoint. This one-turn example commits `input.wav`, requests a response, and saves the returned audio as `reply.wav`. Save it as `voice_ws.py` and run `.venv/bin/python voice_ws.py`.
+
+```python
+import json
+import wave
+from base64 import b64decode, b64encode
+from time import sleep
+
+from websockets.sync.client import connect
+
+
+url = "ws://127.0.0.1:8317/v1/realtime?model=gpt-realtime-1.5"
+headers = {"Authorization": "Bearer sk-local-secret"}
+with connect(url, additional_headers=headers) as ws:
+    def send(kind, **fields):
+        ws.send(json.dumps({"type": kind, **fields}))
+
+    def receive():
+        event = json.loads(ws.recv(timeout=30))
+        if event["type"] == "error":
+            raise RuntimeError(event["error"]["message"])
+        return event
+
+    pcm = {"type": "audio/pcm", "rate": 24000}
+    send("session.update", session={
+        "type": "realtime",
+        "output_modalities": ["audio"],
+        "audio": {
+            "input": {"format": pcm, "turn_detection": None},
+            "output": {"format": pcm},
+        },
+    })
+    while receive()["type"] != "session.updated":
+        pass
+
+    with wave.open("input.wav", "rb") as recording:
+        while chunk := recording.readframes(960):
+            send("input_audio_buffer.append", audio=b64encode(chunk).decode("ascii"))
+            sleep(0.04)
+    send("input_audio_buffer.commit")
+    send("response.create")
+
+    with wave.open("reply.wav", "wb") as reply:
+        reply.setnchannels(1)
+        reply.setsampwidth(2)
+        reply.setframerate(24000)
+        while True:
+            event = receive()
+            if event["type"] == "response.output_audio.delta":
+                reply.writeframesraw(b64decode(event["delta"]))
+            elif event["type"] == "response.output_audio_transcript.done":
+                print(event["transcript"])
+            elif event["type"] == "response.done":
+                if event["response"]["status"] != "completed":
+                    raise RuntimeError(f"Response {event['response']['status']}")
+                break
+```
+
+Stream audio to the speaker as `response.output_audio.delta` events arrive. The final transcript is in `response.output_audio_transcript.done`. For automatic turns, set `session.audio.input.turn_detection` to `{"type":"server_vad"}` and let server VAD commit the audio and trigger replies. [Realtime WebSocket guide](https://developers.openai.com/api/docs/guides/voice-websockets)
+
+#### WebRTC voice conversation
+
+Create an SDP offer from a live peer connection with a send-and-receive audio track and an `oai-events` data channel. After ICE gathering completes, save the local SDP to `offer.sdp` and keep the peer open. This command submits the offer and a session configuration as multipart form data.
+
+```bash
+curl --fail-with-body -D - -o answer.sdp \
+  -H 'Authorization: Bearer sk-local-secret' \
+  -F 'sdp=<offer.sdp;type=application/sdp' \
+  -F 'session={"type":"realtime","model":"gpt-realtime-1.5"};type=application/json' \
+  http://127.0.0.1:8317/v1/realtime/calls
+```
+
+You can also submit the offer as `application/sdp`. The default model is `gpt-realtime-1.5`. Codex-Pass creates the call at `/backend-api/codex/realtime/calls` and logs the setup outcome. A successful request returns HTTP 201, an SDP answer, and a `Location` header containing the call ID. Apply `answer.sdp` as the remote description of the same peer connection. The client then exchanges audio and Realtime events directly with the upstream over WebRTC. [OpenAI WebRTC guide](https://developers.openai.com/api/docs/guides/voice-webrtc?voice-api=realtime)
+
+#### Image Generation
+
+Send a Codex image model and a `prompt` in the JSON body. When the upstream returns Base64 image data, read it from `data[].b64_json`.
+
+```bash
+curl --fail-with-body http://127.0.0.1:8317/v1/images/generations \
   -H 'Authorization: Bearer sk-local-secret' \
   -H 'Content-Type: application/json' \
   --data '{"model":"gpt-image-2","prompt":"A red fox in a snowy forest"}'
@@ -116,10 +291,10 @@ curl http://127.0.0.1:8317/v1/images/generations \
 
 #### Image Editing
 
-Use `POST /v1/images/edits` or `POST /codex/images/edits` to modify a reference image. Send Codex JSON with the edit instruction in `prompt` and the input image in the `images` array. This example reads `reference.png` from the current directory and sends it as a data URL.
+Send the edit instruction as `prompt` and the reference image in the `images` array in Codex JSON. This example reads `reference.png` and submits it as a data URL.
 
 ```bash
-curl http://127.0.0.1:8317/v1/images/edits \
+curl --fail-with-body http://127.0.0.1:8317/v1/images/edits \
   -H 'Authorization: Bearer sk-local-secret' \
   -H 'Content-Type: application/json' \
   --data-binary @- <<EOF
@@ -133,15 +308,7 @@ curl http://127.0.0.1:8317/v1/images/edits \
 EOF
 ```
 
-Search, generation, and editing follow the authentication rules for their route prefix. Codex-Pass forwards the Codex JSON bodies as received. When SQLite logging is enabled, it records token counts supplied by the upstream.
-
-#### Health check (`GET /healthz`)
-
-Use an unauthenticated `GET /healthz` for a local liveness probe. The proxy returns HTTP 200 with `{"status":"ok"}` when its HTTP listener is responding.
-
-```bash
-curl --fail --silent --show-error http://127.0.0.1:8317/healthz
-```
+Both image routes forward the Codex JSON request and the upstream response as received. SQLite logs include token counts reported by the upstream when enabled.
 
 ### Start from the command line
 
@@ -195,33 +362,27 @@ export CODEXPASS_DEBUG=./proxy.jsonl
 
 ### Web log viewer
 
-Set these variables before starting the proxy to enable the web dashboard. It opens the SQLite request history in read-only mode.
+Set these variables before starting the proxy to enable the dashboard and write SQLite request logs.
 
 ```bash
 export CODEXPASS_WEB_ENABLE=true
-export CODEXPASS_WEB_LISTEN="127.0.0.1:8888"
 export CODEXPASS_SQLITE=./usage
 ```
 
-Open the [Codex-Pass dashboard](http://127.0.0.1:8888/). Request logs, Usage, Models, Endpoints, and Performance default to the last 24 hours. Outcomes defaults to **All time** and also supports the time-range filter. Choose **Last 6 hours** for a shorter window or **All time** for the full history. Pages with a time filter share the last range applied in the same browser tab. Other filters are saved per page. **Reset** clears the shared range and restores the current page’s filters to their defaults. In Usage, Models, Endpoints, and Outcomes, select a model, endpoint, or outcome to open its request logs for the same time range. Choose **Custom range** to pick dates in the range calendar or type a start or end time down to the second in the proxy host’s local time zone. The end includes the entire selected second. A date without a time covers the corresponding start or end of the day. On both Request logs and Usage, you can select multiple models and apply the filter to see their combined results. Choose **All models** to clear the model selection. Both pages summarize all matching requests by outcome, input and cached tokens, output and reasoning tokens, estimated amount, and success rate. The CSV export and **Copy as Markdown** buttons include all matching rows in the selected sort order. The dashboard calculates success rate as successful requests divided by the sum of successful and failed requests. A dash means there are no requests in either category. The table supports sorting, page sizes, and pagination.
+Open the [local dashboard](http://127.0.0.1:8888/). It listens on loopback by default and reads the request logs in read-only mode. The web interface requires no login.
 
-Overview shows the request count and per-model success rates for the past 24 hours, together with equivalent costs for the past 24 hours and the full log history. The dashboard and CLI reports use built-in prices by default. If an explicit override file cannot be loaded, the cost cards prompt you to check the file and the proxy logs the reason. Request and quota statistics remain available. A partial estimate excludes requests with missing rates or missing or invalid token counts. The quota section shows the remaining percentage and next reset for each Codex window reported by each configured account.
+| Page | Features | Preview |
+| --- | --- | --- |
+| Overview | Request counts, success rates by model, estimated costs, remaining quotas and reset times | <a href="UI-Design/DesktopUI/Overview.light.svg"><img src="UI-Design/DesktopUI/Overview.light.svg" alt="Overview preview" width="260"></a> |
+| Usage | Request filters, token totals by model, average TPS and first-token latency, request and token trends, cache hit rates | <a href="UI-Design/DesktopUI/Usage.light.svg"><img src="UI-Design/DesktopUI/Usage.light.svg" alt="Usage preview" width="260"></a> |
+| Request logs | Individual requests (last 24 hours by default), time/model/outcome filters, TPS and first-token latency, CSV export, copy as Markdown | <a href="UI-Design/DesktopUI/Request%20logs.light.svg"><img src="UI-Design/DesktopUI/Request%20logs.light.svg" alt="Request logs preview" width="260"></a> |
+| Endpoints | Request and token totals by endpoint, outcome breakdown, usage trends, links to matching request logs | <a href="UI-Design/DesktopUI/Endpoints.light.svg"><img src="UI-Design/DesktopUI/Endpoints.light.svg" alt="Endpoints preview" width="260"></a> |
+| Models | Request and token totals by model, outcome breakdown, usage and cache hit rate trends, links to matching request logs | <a href="UI-Design/DesktopUI/Models.light.svg"><img src="UI-Design/DesktopUI/Models.light.svg" alt="Models preview" width="260"></a> |
+| Outcomes | Request counts and shares by outcome, latest request times, request trends, links to matching request logs | <a href="UI-Design/DesktopUI/Outcomes.light.svg"><img src="UI-Design/DesktopUI/Outcomes.light.svg" alt="Outcomes preview" width="260"></a> |
+| Performance | TPS and first-token latency percentiles by model, outcome shares and rate trends, per-model details | <a href="UI-Design/DesktopUI/Performance.light.svg"><img src="UI-Design/DesktopUI/Performance.light.svg" alt="Performance preview" width="260"></a> |
+| Quota Reset | Remaining quota and reset times by account, weekly quota timeline, reset credit redemption (SQLite logging optional) | <a href="UI-Design/DesktopUI/Quota%20Reset.light.svg"><img src="UI-Design/DesktopUI/Quota%20Reset.light.svg" alt="Quota Reset preview" width="260"></a> |
 
-On the Usage page, combine time, model, endpoint, and outcome filters to see token totals and a model breakdown. Select a model to open its matching requests with the filters applied. The top bar lets you choose English, Simplified Chinese, French, German, Italian, or Japanese and toggle dark mode. The dashboard starts in English with a light theme and remembers both choices in your browser. The dashboard reads the database selected by `--codexpass-sqlite` or `CODEXPASS_SQLITE` and shows setup instructions when SQLite logging is off.
-
-Request logs show output speed (TPS) and time to first token (TTFT) after Duration. TTFT measures milliseconds from the start of the request to the first nonempty output delta observed by the proxy, including streamed reasoning or tool arguments. TPS is `(output tokens − 1) / (duration − TTFT)` with both times in seconds. It requires at least two reported output tokens and a positive interval after the first. The model table averages each metric over the matching requests with a measurement for that metric. Existing rows retain `NULL` for `first_token_ms` after the database upgrade. Missing measurements appear as **—**.
-
-Below the model table, a donut chart shows each model’s request count and share of the filtered total. Three line charts show request volume, token consumption, and cache hit rate by start time in the proxy’s local time zone. Toggle Total, Input, Cache, or Output to compare or isolate token lines. Total adds reported input and output, and input already includes cached tokens. Cache hit rate divides the sum of cache-read tokens by the sum of input tokens across requests with both valid counts. Hover, tap, or use the arrow keys to inspect individual values. Intervals without measurements show **No data**.
-
-Endpoints, Models, and Outcomes show request shares and request volume over time for the selected range, grouped by endpoint, model, or outcome. Endpoints and Models also show token shares and token usage over time, using the same token total as Usage. Each pair places the donut chart to the left of the line chart on desktop and above it on mobile.
-
-The Models page also shows **Cache hit rate over time** by model. It uses the same calculation as Usage for each interval and for the selected range as a whole. On these pages, use the colored legend checkboxes to show or hide the matching solid lines. The request and token trends each initially show up to eight groups, ranked by request and token totals respectively.
-
-Performance shows P50, P75, P90, P95, and P99 for each model’s TPS and TTFT (ms), using linear interpolation over each metric’s recorded values. The donut chart shows how finished requests split between success, failure, and cancellation. The trend chart uses successful and failed requests as the denominator for success and failure rates, and all finished requests for the cancellation rate. Select a model to see both charts for that model within the same time range. The colored legend checkboxes toggle individual rate lines in both views.
-
-Quota Reset shows each account’s remaining quota and next reset. For weekly windows, the timeline compares the share of quota used with the share of the seven-day window already elapsed. To redeem a reset credit, select it, check the account and credit in the dialog, and confirm. Confirmation submits the redemption to the upstream account. This page works with SQLite logging turned off.
-
-The dashboard uses HTTP without a login and listens on loopback by default. For remote access through an authenticated reverse proxy, set the forwarded `Host` to the loopback listener's address.
+[Filters, metrics, export, and remote access](Agents.md#网页日志查询)
 
 ### Run with systemd
 
@@ -350,7 +511,7 @@ Use GNU-style long options. Pass values as `--option VALUE` or `--option=VALUE`.
 
 ## Build from source
 
-Use Rust 1.99.1 and a C toolchain for your platform. Cargo builds SQLite and zstd from bundled sources. [Pinned toolchain](rust-toolchain.toml)
+Use Rust 1.99.1, CMake 3.16 or later, and a C toolchain for your platform. Cargo builds SQLite, zstd, and Opus from bundled sources. [Pinned toolchain](rust-toolchain.toml)
 
 ```bash
 git clone https://github.com/Joey-Kot/Codex-Pass.git

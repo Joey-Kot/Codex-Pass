@@ -1,7 +1,7 @@
 //! HTTP server lifetime and process handoff for scheduled restarts.
 use crate::{cli::ProxyOptions, report::Store};
 use axum::{
-    Router,
+    Extension, Router,
     body::{Body, Bytes, HttpBody},
     extract::{Request, State},
     http::{StatusCode, header::RETRY_AFTER},
@@ -240,7 +240,7 @@ impl Activity {
     }
 }
 
-struct ActiveRequest(Arc<Activity>);
+pub(crate) struct ActiveRequest(Arc<Activity>);
 impl Drop for ActiveRequest {
     fn drop(&mut self) {
         let mut state = self.0.state.lock().unwrap();
@@ -256,7 +256,7 @@ impl Drop for ActiveRequest {
 // with the body through its last frame or a downstream disconnect.
 struct ActiveBody {
     inner: Body,
-    _guard: ActiveRequest,
+    _guard: Arc<ActiveRequest>,
 }
 
 impl HttpBody for ActiveBody {
@@ -277,7 +277,11 @@ impl HttpBody for ActiveBody {
     }
 }
 
-async fn track(State(activity): State<Arc<Activity>>, request: Request, next: Next) -> Response {
+async fn track(
+    State(activity): State<Arc<Activity>>,
+    mut request: Request,
+    next: Next,
+) -> Response {
     let Some(guard) = activity.begin() else {
         return (
             StatusCode::SERVICE_UNAVAILABLE,
@@ -286,6 +290,8 @@ async fn track(State(activity): State<Arc<Activity>>, request: Request, next: Ne
         )
             .into_response();
     };
+    let guard = Arc::new(guard);
+    request.extensions_mut().insert(guard.clone());
     next.run(request).await.map(|body| {
         Body::new(ActiveBody {
             inner: body,
@@ -293,6 +299,9 @@ async fn track(State(activity): State<Arc<Activity>>, request: Request, next: Ne
         })
     })
 }
+
+#[derive(Clone)]
+pub(crate) struct ShutdownSignal(pub(crate) watch::Receiver<()>);
 
 // Keeping retry state inside the pending accept future lets graceful shutdown
 // and the restart timer interrupt a long backoff without affecting live streams.
@@ -371,6 +380,7 @@ async fn serve(
     tokio::pin!(due);
     let mut tasks = JoinSet::new();
     let (shutdown, draining) = watch::channel(());
+    router = router.layer(Extension(ShutdownSignal(draining.clone())));
     let mut accepting = Box::pin(accept_with_retry(&listener));
     let accept_web = || async {
         let Some((listener, router)) = &web else {
@@ -408,10 +418,12 @@ async fn serve(
             http.timer(timer.clone())
                 .header_read_timeout(headers::READ_TIMEOUT)
                 .max_buf_size(1 << 20);
-            let connection = http.serve_connection(
-                TokioIo::new(headers::ObservedSocket(socket, timer)),
-                TowerToHyperService::new(router),
-            );
+            let connection = http
+                .serve_connection(
+                    TokioIo::new(headers::ObservedSocket(socket, timer)),
+                    TowerToHyperService::new(router),
+                )
+                .with_upgrades();
             tokio::pin!(connection);
             tokio::select! {
                 result = &mut connection => result,
@@ -586,6 +598,66 @@ mod tests {
         let response = router.oneshot(Request::new(Body::empty())).await.unwrap();
         assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
         assert_eq!(response.headers()[RETRY_AFTER], "1");
+    }
+
+    #[tokio::test]
+    async fn http_listener_keeps_an_upgraded_socket_active_until_close() {
+        use axum::extract::ws::{Message, WebSocketUpgrade};
+        use futures_util::StreamExt;
+        use tokio::sync::oneshot;
+        use tokio_tungstenite::connect_async;
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let app = Router::new()
+            .route("/ws", get(|ws: WebSocketUpgrade, Extension(guard): Extension<Arc<ActiveRequest>>| async move {
+                ws.on_upgrade(move |mut socket| async move {
+                    let _active = guard;
+                    socket.send(Message::Text("ready".into())).await.unwrap();
+                    let _ = socket.recv().await;
+                })
+            }))
+            .route("/active", get(|Extension(guard): Extension<Arc<ActiveRequest>>| async move {
+                guard.0.state.lock().unwrap().active.to_string()
+            }));
+        let (stop, signal) = oneshot::channel();
+        let serving = tokio::spawn(async move {
+            let wait = async {
+                let _ = signal.await;
+            };
+            tokio::pin!(wait);
+            serve(
+                listener,
+                app,
+                None,
+                Duration::from_secs(3600),
+                wait.as_mut(),
+            )
+            .await
+        });
+        let (mut socket, _) = connect_async(format!("ws://{address}/ws")).await.unwrap();
+        assert_eq!(
+            socket.next().await.unwrap().unwrap().into_text().unwrap(),
+            "ready"
+        );
+        let client = reqwest::Client::builder().no_proxy().build().unwrap();
+        let url = format!("http://{address}/active");
+        assert_eq!(
+            client.get(&url).send().await.unwrap().text().await.unwrap(),
+            "2"
+        );
+        socket.close(None).await.unwrap();
+        timeout(Duration::from_secs(2), async {
+            loop {
+                if client.get(&url).send().await.unwrap().text().await.unwrap() == "1" {
+                    break;
+                }
+            }
+        })
+        .await
+        .unwrap();
+        stop.send(()).unwrap();
+        assert!(!serving.await.unwrap().unwrap());
     }
 
     #[tokio::test(start_paused = true)]

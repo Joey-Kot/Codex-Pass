@@ -148,6 +148,7 @@ mod tests {
         std::fs::write(&auth, include_bytes!("../../testdata/mock_auth.json")).unwrap();
         let client = reqwest::Client::new();
         let server = Server {
+            realtime_client: client.clone(),
             config: Config {
                 pool: Pool::load(&[auth], client.clone()).unwrap(),
                 client,
