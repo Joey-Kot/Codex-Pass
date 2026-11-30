@@ -236,7 +236,7 @@ struct Job {
     operation: Operation,
     ack: Option<Ack>,
     // A permit covers an ordinary command until its write completes.
-    _slot: Option<OwnedSemaphorePermit>,
+    slot: Option<OwnedSemaphorePermit>,
 }
 
 #[derive(Clone)]
@@ -278,6 +278,8 @@ impl Store {
                 {
                     eprintln!("request usage log error: {err:#}");
                 }
+                // Return the write slot before waking the caller that awaits this write.
+                drop(job.slot);
                 if let Some(ack) = job.ack {
                     let _ = ack.send(result);
                 }
@@ -304,7 +306,7 @@ impl Store {
         let job = Job {
             operation,
             ack: Some(ack),
-            _slot: Some(slot),
+            slot: Some(slot),
         };
         self.sender.send(job).map_err(|_| worker_lost())?;
         Ok(done)
@@ -369,7 +371,7 @@ impl Record {
                 elapsed_ms,
             },
             ack: None,
-            _slot: Some(slot),
+            slot: Some(slot),
         });
     }
 
@@ -412,7 +414,7 @@ impl Record {
             .send(Job {
                 operation,
                 ack,
-                _slot: None,
+                slot: None,
             })
             .map_err(|_| worker_lost())
     }
@@ -629,10 +631,12 @@ mod tests {
         store.command_slots.forget_permits(QUEUE_CAPACITY - 1);
         let db = connection(directory.path(), false).unwrap();
         let record = store.begin("active", 100, "responses").await.unwrap();
+        assert_eq!(store.command_slots.available_permits(), 1);
         db.execute_batch("BEGIN IMMEDIATE").unwrap();
         let mut metadata = Box::pin(record.metadata("model", "high"));
         let mut cx = TaskContext::from_waker(Waker::noop());
         assert!(metadata.as_mut().poll(&mut cx).is_pending());
+        assert_eq!(store.command_slots.available_permits(), 0);
         drop(metadata);
         drop(record); // Drop still submits the terminal write when the ordinary queue is full.
         let mut waiting = Box::pin(store.begin("never-admitted", 200, "responses"));
@@ -640,11 +644,11 @@ mod tests {
         drop(waiting);
         db.execute_batch("COMMIT").unwrap();
         store.flush().await.unwrap();
-        let result: (i64, String, String) = db
+        let result: (i64, Option<String>, String) = db
             .query_row("SELECT COUNT(*),model,outcome FROM request_logs", [], |r| {
                 Ok((r.get(0)?, r.get(1)?, r.get(2)?))
             })
             .unwrap();
-        assert_eq!(result, (1, "model".into(), "canceled".into()));
+        assert_eq!(result, (1, Some("model".into()), "canceled".into()));
     }
 }
