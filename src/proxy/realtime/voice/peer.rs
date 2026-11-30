@@ -35,6 +35,7 @@ pub(super) const REORDER_DELAY: Duration = FRAME.saturating_mul(2);
 
 pub(super) enum Event {
     Control(Value),
+    ClientError(Value),
     Audio(Bytes),
 }
 

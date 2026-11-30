@@ -42,9 +42,9 @@
   if (pending !== null) {
     write("pending", null);
     const destination = path + "?" + filterQuery(params, filterFields);
-    if (canRemember && (pending === destination || pending === "page:" + destination)) {
+    if (canRemember && pending === destination) {
       write(path, filterQuery(params, pageFields).toString());
-      if (pending === destination) write("time", filterQuery(params, timeFields).toString());
+      write("time", filterQuery(params, timeFields).toString());
     }
   }
 
@@ -58,11 +58,6 @@
   if (form) {
     form.addEventListener("submit", () => {
       write("pending", path + "?" + filterQuery(new FormData(form), filterFields));
-    });
-    form.querySelector(".active-filter a")?.addEventListener("click", event => {
-      if (!sameTab(event)) return;
-      const target = new URL(event.currentTarget.href);
-      write("pending", "page:" + target.pathname + "?" + filterQuery(target.searchParams, filterFields));
     });
     form.querySelector(".reset").addEventListener("click", event => {
       if (!sameTab(event)) return;

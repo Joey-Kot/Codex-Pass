@@ -93,7 +93,17 @@ pub(super) async fn forward(
         return with_headers(status, &headers, Body::from(body));
     }
     match mode {
-        Mode::Native | Mode::Stream => transparent(up, audit, store),
+        Mode::ImageStream(request) => {
+            if header_text(&headers, "content-type")
+                .parse::<mime::Mime>()
+                .is_ok_and(|mime| mime.essence_str() == "text/event-stream")
+            {
+                transparent(up, audit, store, Some((request.operation, request.count)))
+            } else {
+                images::json_to_stream(up, request, audit).await
+            }
+        }
+        Mode::Native | Mode::Stream => transparent(up, audit, store, None),
         Mode::ChatStream { model, usage } => chat_stream(up, audit, &model, usage),
         Mode::ChatAggregate { model } => aggregate(up, audit, Some(&model)).await,
         Mode::Aggregate => aggregate(up, audit, None).await,
@@ -109,6 +119,10 @@ async fn transcribe(mut up: Upstream, format: transcription::Format, mut audit: 
         text: String,
         #[serde(default, skip_serializing)]
         model: Value,
+        #[serde(default, skip_serializing)]
+        usage: Value,
+        #[serde(default, skip_serializing)]
+        duration: Value,
     }
     let body = match bounded(&mut up, MAX_AGGREGATE).await {
         Ok(body) => body,
@@ -131,7 +145,11 @@ async fn transcribe(mut up: Upstream, format: transcription::Format, mut audit: 
         .respond(&mut audit)
         .await;
     };
-    audit.response_model(transcript.model.as_str());
+    audit.observe_usage(&json!({
+        "model":transcript.model,
+        "usage":transcript.usage,
+        "duration":transcript.duration,
+    }));
     let (content_type, body) = match format {
         transcription::Format::Json => (
             "application/json",
@@ -152,7 +170,12 @@ async fn transcribe(mut up: Upstream, format: transcription::Format, mut audit: 
     with_headers(up.status, &up.headers, body)
 }
 
-fn transparent(mut up: Upstream, mut audit: Audit, store: bool) -> Response {
+fn transparent(
+    mut up: Upstream,
+    mut audit: Audit,
+    store: bool,
+    image: Option<(images::Operation, usize)>,
+) -> Response {
     let status = up.status;
     let headers = up.headers.clone();
     let observe = store || audit.logger.is_some();
@@ -162,6 +185,7 @@ fn transparent(mut up: Upstream, mut audit: Audit, store: bool) -> Response {
     let stream = async_stream::stream! {
         let mut parser = SseParser::new(MAX_AGGREGATE);
         let mut saw_terminal = false;
+        let mut remaining = image.map_or(0, |(_, count)| count);
         loop {
             let chunk = match up.body.next().await {
                 Some(Ok(chunk)) => Some(chunk),
@@ -183,10 +207,31 @@ fn transparent(mut up: Upstream, mut audit: Audit, store: bool) -> Response {
             // the original bytes or hide later terminal events from the log.
             for event in events.into_iter().flatten() {
                 audit.event(&event, received_at);
-                if let Some((kind, response)) = event.terminal() {
+                let terminal = match image {
+                    Some((operation, _)) => event.image_terminal(operation.completed_event()),
+                    None => event.terminal(),
+                };
+                if let Some((kind, response)) = terminal {
+                    if image.is_some() && kind != "error" {
+                        if saw_terminal {
+                            continue;
+                        }
+                        remaining -= 1;
+                        if remaining > 0 {
+                            audit.capture(&response, None);
+                            continue;
+                        }
+                    }
                     // A client may finish as soon as it reads this event.
                     // Do not require a further body poll or upstream EOF.
-                    audit.complete(&response, &kind);
+                    if kind == "error" && response["usage"].is_null()
+                        && image.is_some_and(|(_, count)| remaining < count)
+                    {
+                        // A later image can fail after the server reported usage.
+                        audit.terminal_outcome(&response, &kind);
+                    } else {
+                        audit.complete(&response, &kind);
+                    }
                     saw_terminal = true;
                 }
             }

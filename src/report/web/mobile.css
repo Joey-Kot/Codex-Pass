@@ -89,7 +89,6 @@
   }
   .filter-actions .btn { gap: 5px; padding: 4px 5px; white-space: normal; }
   .filter-actions .btn .icon { width: 15px; height: 15px; }
-  .active-filter { padding-block: 2px; }
   .group-toolbar, .log-toolbar {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -102,15 +101,15 @@
   .group-toolbar .filter-actions, .log-toolbar .filter-actions { grid-column: 1 / -1; }
   .group-toolbar .request-badge { justify-self: stretch; }
   .log-toolbar { --table-tool-width: clamp(36px, 11.4vw, 45px); }
-  .log-toolbar :is(.model-field, .field:has(#outcome)) { grid-row: 2; }
   .log-toolbar .time-field { grid-column: 2; grid-row: 1; }
+  .log-toolbar .endpoint-field { grid-column: 1 / -1; grid-row: 2; }
+  .log-toolbar :is(.model-field, .field:has(#outcome)) { grid-row: 3; }
   .log-toolbar .model-field { grid-column: 1; }
-  .log-toolbar :is(.filter-actions, .table-tools) { grid-row: 3; }
+  .log-toolbar :is(.filter-actions, .table-tools) { grid-row: 4; }
   .log-toolbar .filter-actions { margin-inline-end: calc(var(--table-tool-width) + 8px); }
   .log-toolbar:has(.copy-markdown:not([hidden])) .filter-actions { margin-inline-end: calc(2 * (var(--table-tool-width) + 8px)); }
   .log-toolbar .table-tools { order: 0; grid-column: 2; justify-self: end; gap: 8px; }
   .log-toolbar .table-tools .icon-button { width: var(--table-tool-width); min-height: 41px; }
-  .log-toolbar .active-filter { grid-row: 4; }
 
   .summary-metrics {
     grid-template-columns: minmax(0, 1fr);

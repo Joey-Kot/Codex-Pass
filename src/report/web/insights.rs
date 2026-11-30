@@ -1,6 +1,5 @@
 use super::{
-    Criteria, OUTCOMES, OverviewSettings, Search, available_models, cost, finish, logging_off,
-    page,
+    Criteria, FilterOptions, OUTCOMES, OverviewSettings, Search, cost, finish, logging_off, page,
     performance::{format_tps, format_ttft, tokens_per_second},
     snapshot_rowid, store,
     summary::Summary,
@@ -69,12 +68,12 @@ pub(super) async fn usage(
 ) -> Response {
     let search = search.with_dashboard_default();
     show_filtered(directory, "usage", search, move |html, db, search| {
-        let models = available_models(db)?;
-        let endpoints = db
-            .prepare("SELECT DISTINCT endpoint FROM request_logs ORDER BY endpoint")?
-            .query_map([], |row| row.get(0))?
-            .collect::<rusqlite::Result<Vec<String>>>()?;
-        page::form(html, search, &models, page::FilterView::Usage(&endpoints));
+        page::form(
+            html,
+            search,
+            &FilterOptions::read(db)?,
+            page::FilterView::Usage,
+        );
         match search.criteria() {
             Ok(criteria) => {
                 usage_table(html, db, search, &criteria, &settings)?;
@@ -636,7 +635,7 @@ fn usage_table(
     // Accumulate in i128 and preserve missing counts for each metric.
     let sql = format!(
         "SELECT COALESCE(model, '(unknown)'), started_at_ms, input_tokens, cache_read_tokens,
-                cache_write_tokens, output_tokens, reasoning_tokens, finished_at_ms, first_token_ms, outcome
+                cache_write_tokens, output_tokens, reasoning_tokens, finished_at_ms, first_token_ms, outcome, pricing_usage, endpoint
          FROM request_logs{}",
         criteria.clause,
     );
@@ -660,7 +659,9 @@ fn usage_table(
         summary.record(
             &name,
             row.get_ref(9)?.as_str()?,
+            row.get_ref(11)?.as_str()?,
             tokens,
+            row.get::<_, Option<String>>(10)?.as_deref(),
             settings.prices.as_deref(),
         );
         let model = models.entry(name).or_default();

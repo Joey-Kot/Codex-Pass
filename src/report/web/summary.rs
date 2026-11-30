@@ -17,7 +17,9 @@ impl Summary {
         &mut self,
         model: &str,
         outcome: &str,
+        endpoint: &str,
         tokens: [Option<i64>; 5],
+        pricing_usage: Option<&str>,
         prices: Option<&Prices>,
     ) {
         self.usage.record(tokens);
@@ -30,15 +32,24 @@ impl Summary {
         if let Some(prices) = prices {
             // The context tier is determined by this request's input token count.
             let [input, cached, _, output, _] = tokens;
-            self.amount
-                .add(prices.cost(model, input, cached, output).as_ref());
+            self.amount.add(
+                prices
+                    .estimate(
+                        endpoint,
+                        outcome,
+                        model,
+                        [input, cached, output],
+                        pricing_usage,
+                    )
+                    .as_ref(),
+            );
         }
     }
 
     pub fn read(db: &Connection, criteria: &Criteria, prices: Option<&Prices>) -> Result<Self> {
         let sql = format!(
             "SELECT COALESCE(model, '(unknown)'), outcome, input_tokens, cache_read_tokens,
-                    cache_write_tokens, output_tokens, reasoning_tokens FROM {}{}",
+                    cache_write_tokens, output_tokens, reasoning_tokens, pricing_usage, endpoint FROM {}{}",
             criteria.table, criteria.clause
         );
         let mut statement = db.prepare(&sql)?;
@@ -48,6 +59,7 @@ impl Summary {
             summary.record(
                 row.get_ref(0)?.as_str()?,
                 row.get_ref(1)?.as_str()?,
+                row.get_ref(8)?.as_str()?,
                 [
                     row.get(2)?,
                     row.get(3)?,
@@ -55,6 +67,7 @@ impl Summary {
                     row.get(5)?,
                     row.get(6)?,
                 ],
+                row.get::<_, Option<String>>(7)?.as_deref(),
                 prices,
             );
         }

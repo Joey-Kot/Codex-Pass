@@ -45,3 +45,69 @@ async fn local_clock_transitions_select_the_compatible_minute() {
         assert!(!logs.contains("before") && !logs.contains("after"));
     }
 }
+
+#[tokio::test]
+async fn reports_include_standalone_search_call_fees() {
+    use codex_pass::report::{Completion, Store};
+    use std::process::Command;
+
+    let dir = tempfile::tempdir().unwrap();
+    let db = Store::open(dir.path()).unwrap();
+    for (id, endpoint, completion) in [
+        (
+            "call-fee-only",
+            "alpha/search",
+            Completion {
+                outcome: "success".into(),
+                ..Default::default()
+            },
+        ),
+        (
+            "with-model-usage",
+            "codex/alpha/search",
+            Completion {
+                outcome: "success".into(),
+                model: "gpt-6.2-sol".into(),
+                input_tokens: Some(500),
+                cache_read_tokens: Some(0),
+                output_tokens: Some(10),
+                ..Default::default()
+            },
+        ),
+        (
+            "failed-call",
+            "alpha/search",
+            Completion {
+                outcome: "failure".into(),
+                ..Default::default()
+            },
+        ),
+    ] {
+        db.begin(id, 1000, endpoint)
+            .await
+            .unwrap()
+            .finish(1001, completion)
+            .await
+            .unwrap();
+    }
+    for command in ["sum", "req"] {
+        let output = Command::new(env!("CARGO_BIN_EXE_codex-pass"))
+            .env_remove("CODEXPASS_PRICE")
+            .args([command, "--codexpass-sqlite"])
+            .arg(dir.path())
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        assert!(stdout.contains("USD 0.0211 (partial)"), "{stdout}");
+        if command == "req" {
+            let (_, logs) = stdout.split_once("\nRequest Logs\n").unwrap();
+            assert!(logs.contains("USD 0.01 (partial)"), "{logs}");
+            assert!(logs.contains("USD 0.0111"), "{logs}");
+        }
+    }
+}

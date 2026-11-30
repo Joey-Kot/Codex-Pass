@@ -24,6 +24,8 @@ use tempfile::TempDir;
 use tokio::net::TcpListener;
 use tower::ServiceExt;
 
+#[path = "proxy/images.rs"]
+mod images;
 #[path = "proxy/realtime.rs"]
 mod realtime;
 #[path = "proxy/realtime_call.rs"]
@@ -191,7 +193,10 @@ async fn transcription_reuses_chatgpt_auth_and_returns_json_or_text() {
                         "Bearer test-access" => (StatusCode::UNAUTHORIZED, cookie).into_response(),
                         "Bearer refreshed-access" => (
                             cookie,
-                            axum::Json(json!({"text":TRANSCRIPT, "upstream_metadata":"ignored"})),
+                            axum::Json(json!({
+                                "text":TRANSCRIPT, "upstream_metadata":"ignored",
+                                "usage":{"type":"duration","seconds":90},
+                            })),
                         )
                             .into_response(),
                         _ => panic!("unexpected upstream bearer"),
@@ -251,6 +256,16 @@ async fn transcription_reuses_chatgpt_auth_and_returns_json_or_text() {
         )
         .unwrap();
     assert_eq!(recorded, 2);
+    let report = tokio::process::Command::new(env!("CARGO_BIN_EXE_codex-pass"))
+        .args(["req", "--codexpass-sqlite"])
+        .arg(f.dir.path())
+        .env_remove("CODEXPASS_PRICE")
+        .output()
+        .await
+        .unwrap();
+    assert!(report.status.success());
+    let output = String::from_utf8(report.stdout).unwrap();
+    assert!(output.contains("USD 0.009") && output.contains("USD 0.018"));
     let log = tokio::time::timeout(Duration::from_secs(2), async {
         loop {
             let log = fs::read_to_string(f.dir.path().join("debug.jsonl")).unwrap();

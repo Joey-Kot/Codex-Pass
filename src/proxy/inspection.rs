@@ -51,9 +51,20 @@ fn string(raw: Option<&RawValue>) -> Option<String> {
     }
 }
 
-pub(super) fn inspect(body: &[u8]) -> Result<Map<String, Value>, String> {
+pub(super) fn inspect(body: &[u8], image: bool) -> Result<Map<String, Value>, String> {
     let body = std::str::from_utf8(body).map_err(|e| format!("invalid request JSON: {e}"))?;
-    let [model, cache, stream, reasoning, flat_effort] = fields(
+    let [
+        model,
+        cache,
+        stream,
+        reasoning,
+        flat_effort,
+        n,
+        size,
+        quality,
+        background,
+        output_format,
+    ] = fields(
         body,
         [
             "model",
@@ -61,6 +72,11 @@ pub(super) fn inspect(body: &[u8]) -> Result<Map<String, Value>, String> {
             "stream",
             "reasoning",
             "reasoning_effort",
+            "n",
+            "size",
+            "quality",
+            "background",
+            "output_format",
         ],
     )
     .map_err(|e| format!("invalid request JSON: {e}"))?;
@@ -92,6 +108,27 @@ pub(super) fn inspect(body: &[u8]) -> Result<Map<String, Value>, String> {
         };
         metadata.insert("stream".to_owned(), value);
     }
+    if image && stream.is_some_and(|v| v.get() == "true") {
+        if let Some(n) = n.filter(|v| v.get() != "null") {
+            let count = n
+                .get()
+                .parse::<u64>()
+                .ok()
+                .filter(|n| (1..=10).contains(n))
+                .ok_or_else(|| "image count n must be an integer between 1 and 10".to_owned())?;
+            metadata.insert("n".into(), count.into());
+        }
+        for (key, raw) in [
+            ("size", size),
+            ("quality", quality),
+            ("background", background),
+            ("output_format", output_format),
+        ] {
+            if let Some(value) = string(raw) {
+                metadata.insert(key.into(), value.into());
+            }
+        }
+    }
     Ok(metadata)
 }
 
@@ -106,7 +143,7 @@ mod tests {
         let request = format!(
             r#"{{"model":"first","tool":{nested},"reasoning":{{"irrelevant":{nested},"effort":"high"}},"reasoning_effort":"low","model":"last","stream":true,"prompt\u005fcache_key":"c"}}"#
         );
-        let result = inspect(request.as_bytes()).unwrap();
+        let result = inspect(request.as_bytes(), false).unwrap();
         assert_eq!(
             Value::Object(result),
             json!({
@@ -125,14 +162,14 @@ mod tests {
             br#"{"hidden":"\uQQQQ"}"#,
             b"{\"hidden\":\"\xff\"}",
         ] {
-            assert!(inspect(malformed).is_err(), "{malformed:?}");
+            assert!(inspect(malformed, false).is_err(), "{malformed:?}");
         }
     }
 
     #[test]
     fn ignores_unsupported_metadata_without_changing_stream_type_validation() {
         let raw = br#"{"model":{},"prompt_cache_key":false,"reasoning":{"effort":1},"reasoning_effort":"low","stream":[1]}"#;
-        let obj = inspect(raw).unwrap();
+        let obj = inspect(raw, false).unwrap();
         assert_eq!(obj.get("reasoning_effort"), Some(&json!("low")));
         assert!(!obj.contains_key("model"));
         assert!(crate::protocol::inspect_responses(&obj).is_err());
@@ -141,7 +178,7 @@ mod tests {
     async fn raw_request_preparation_preserves_wire_bytes_and_debug_bodies() {
         use crate::debug::Logger;
         use crate::proxy::{
-            Audit, Body, Config, Endpoint, Pool, Request, Server, UPSTREAM, prepare,
+            Audit, Body, Config, Endpoint, Pool, Request, Server, UPSTREAM, images, prepare,
         };
         let dir = tempfile::tempdir().unwrap();
         let auth = dir.path().join("auth.json");
@@ -167,7 +204,7 @@ mod tests {
             ("/codex/responses", Endpoint::Responses, true, "true"),
             (
                 "/codex/images/edits",
-                Endpoint::Tool("images/edits"),
+                Endpoint::Image(images::Operation::Edit),
                 true,
                 "[1]",
             ),

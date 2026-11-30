@@ -315,11 +315,9 @@ h2, h3 { font-size: 16px; line-height: 1.3; font-weight: 600; }
 .neutral-badge .icon { width: 14px; height: 14px; }
 
 .filters { display: grid; min-width: 0; align-items: start; gap: 13px; }
-.usage-filters {
-  grid-template-columns: repeat(4, minmax(0, 1fr)) auto;
-  padding: 11px;
-}
-.log-filters { flex: 1; grid-template-columns: repeat(3, minmax(0, 1fr)) auto; }
+.usage-filters, .log-filters { grid-template-columns: repeat(4, minmax(0, 1fr)) auto; }
+.usage-filters { padding: 11px; }
+.log-filters { flex: 1; }
 .time-filters { grid-template-columns: minmax(0, 345px) auto; }
 .main-content > .time-filters, .main-content > .log-filters { padding: 11px; }
 .field { position: relative; display: grid; min-width: 0; align-content: start; }
@@ -391,15 +389,6 @@ h2, h3 { font-size: 16px; line-height: 1.3; font-weight: 600; }
 }
 .btn.primary:not(:disabled):hover, .page-button[aria-current="page"]:hover { background: var(--primary-hover); }
 .icon-button { width: 42px; padding: 0; }
-.active-filter {
-  display: flex;
-  grid-column: 1 / -1;
-  align-items: center;
-  gap: 6px;
-  color: var(--muted);
-}
-.active-filter strong { color: var(--accent); overflow-wrap: anywhere; }
-.active-filter .icon { width: 15px; height: 15px; }
 .js .submit-fallback { display: none; }
 
 .table-scroll { min-width: 0; overflow: auto; }
@@ -1046,8 +1035,8 @@ dialog::backdrop { background: #10131f88; }
 @media (max-width: 960px) {
   .overview-grid { grid-template-columns: minmax(0, 1fr); }
   .overview-grid > section { min-height: 0; }
-  .usage-filters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .usage-filters .filter-actions { grid-column: 1 / -1; justify-content: flex-end; }
+  .usage-filters, .log-filters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  :is(.usage-filters, .log-filters) .filter-actions { grid-column: 1 / -1; justify-content: flex-end; }
   .performance-toolbar { flex-wrap: wrap; gap: 12px; padding-block: 12px; }
   .performance-metrics { flex-basis: 100%; }
   .performance-metrics .metric:last-child { border: 0; }

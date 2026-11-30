@@ -1,4 +1,7 @@
-use std::{collections::BTreeSet, time::Instant};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    time::{Duration, Instant},
+};
 
 use axum::http::StatusCode;
 use chrono::Utc;
@@ -8,7 +11,7 @@ use super::Fault;
 use crate::{
     debug::Logger,
     protocol::Event,
-    report::{Completion, Record, Store},
+    report::{Completion, PricingUsage, Record, Store},
 };
 
 /// Follows the response body until EOF or downstream cancellation. A dropped
@@ -23,6 +26,8 @@ pub(super) struct Audit {
     first_event_ms: Option<u64>,
     account: Option<(usize, String, String)>,
     usage: Option<(Value, Value)>,
+    pricing_usage: Option<PricingUsage>,
+    transcription_durations: BTreeMap<String, Duration>,
 }
 impl Audit {
     pub async fn begin(
@@ -49,6 +54,8 @@ impl Audit {
             first_event_ms: None,
             account: None,
             usage: None,
+            pricing_usage: None,
+            transcription_durations: BTreeMap::new(),
         })
     }
     pub fn log(&self, stage: &str, fields: impl FnOnce() -> Value) {
@@ -124,7 +131,7 @@ impl Audit {
         if !response.is_object() {
             return;
         }
-        self.capture_usage(response, |_, reported| reported);
+        self.observe_usage(response);
         if self.logger.is_some() {
             self.log("UPSTREAM_COMPLETED", || {
                 let text = raw
@@ -147,12 +154,32 @@ impl Audit {
             self.completion.model = model.to_owned();
         }
     }
+    pub fn observe_usage(&mut self, response: &Value) {
+        self.capture_usage(response, |_, reported| reported);
+        if self.record.is_some() {
+            self.pricing_usage = PricingUsage::from_response(response, &self.endpoint);
+        }
+    }
     pub fn accumulate_usage(&mut self, response: &Value) {
         self.capture_usage(response, |total, reported| {
             reported
                 .map(|n| total.unwrap_or_default().saturating_add(n))
                 .or(total)
         });
+        if self.record.is_some() {
+            self.pricing_usage
+                .get_or_insert_with(PricingUsage::default)
+                .add_realtime_turn(response);
+        }
+    }
+    pub fn transcribed(&mut self, model: &str, duration: Duration) {
+        if self.record.is_some() {
+            self.response_model(Some(model));
+            *self
+                .transcription_durations
+                .entry(model.to_owned())
+                .or_default() += duration;
+        }
     }
     fn capture_usage(
         &mut self,
@@ -162,23 +189,22 @@ impl Audit {
         self.response_model(response["model"].as_str());
         let row = &mut self.completion;
         let usage = &response["usage"];
+        let input = usage
+            .get("input_tokens_details")
+            .filter(|details| !details.is_null())
+            .unwrap_or(&usage["input_token_details"]);
+        let output = usage
+            .get("output_tokens_details")
+            .filter(|details| !details.is_null())
+            .unwrap_or(&usage["output_token_details"]);
         let update = |total: &mut Option<i64>, value: &Value| {
             *total = merge(*total, value.as_i64().filter(|n| *n >= 0));
         };
         update(&mut row.input_tokens, &usage["input_tokens"]);
         update(&mut row.output_tokens, &usage["output_tokens"]);
-        update(
-            &mut row.cache_read_tokens,
-            &usage["input_tokens_details"]["cached_tokens"],
-        );
-        update(
-            &mut row.cache_write_tokens,
-            &usage["input_tokens_details"]["cache_write_tokens"],
-        );
-        update(
-            &mut row.reasoning_tokens,
-            &usage["output_tokens_details"]["reasoning_tokens"],
-        );
+        update(&mut row.cache_read_tokens, &input["cached_tokens"]);
+        update(&mut row.cache_write_tokens, &input["cache_write_tokens"]);
+        update(&mut row.reasoning_tokens, &output["reasoning_tokens"]);
     }
     pub fn terminal_outcome(&mut self, response: &Value, kind: &str) {
         if !response.is_object() {
@@ -192,7 +218,11 @@ impl Audit {
             .as_str()
         {
             "canceled" | "cancelled" => ("canceled", "upstream_canceled"),
-            _ if !kind.is_empty() && kind != "response.completed" => {
+            _ if !matches!(
+                kind,
+                "" | "response.completed" | "image_generation.completed" | "image_edit.completed"
+            ) =>
+            {
                 ("failure", "upstream_terminal")
             }
             "" | "completed" => ("success", ""),
@@ -219,6 +249,16 @@ impl Audit {
         if self.completion.outcome.is_empty() {
             self.canceled();
         }
+        if !self.transcription_durations.is_empty() {
+            self.pricing_usage = Some(PricingUsage::transcription(
+                &self.completion.model,
+                std::mem::take(&mut self.transcription_durations),
+            ));
+        }
+        self.completion.pricing_usage = self
+            .pricing_usage
+            .take()
+            .map(|usage| serde_json::to_string(&usage).expect("pricing usage is serializable"));
         std::mem::take(&mut self.completion)
     }
     pub async fn finish(&mut self) {

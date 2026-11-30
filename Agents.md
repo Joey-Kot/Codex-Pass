@@ -142,7 +142,7 @@ CODEXPASS_SQLITE=./usage ./codex-pass req --models gpt-6-astra,gpt-6-luna --num 
 | --- | --- |
 | **Overview** | 最近 24 小时的请求数及各模型成功率，最近 24 小时和全部历史的估算金额。配额区按账号显示各 Codex 周期的剩余比例和下次重置时间。 |
 | **Usage** | 可组合筛选时间、模型、接口和请求结果。模型表列出 Token 用量、平均 TPS 和平均首 Token 延迟，下方展示各模型的请求量占比以及请求量、Token 和缓存命中率趋势。 |
-| **Request logs** | 可按时间、模型和结果查单条请求。`Duration` 后显示 TPS 和首 Token 延迟（TTFT，毫秒）。可按开始时间切换排序，每页可显示 10、25、50 或 100 条，默认 25 条。 |
+| **Request logs** | 可按时间、端点、模型和结果查单条请求。从 Endpoints 跳转时，端点筛选框会选中对应端点。`Duration` 后显示 TPS 和首 Token 延迟（TTFT，毫秒）。可按开始时间切换排序，每页可显示 10、25、50 或 100 条，默认 25 条。 |
 | **Endpoints、Models** | 按接口或模型查看请求及结果。两页均提供请求量和 Token 消耗的占比及趋势图。Models 还按模型展示缓存命中率趋势。 |
 | **Outcomes** | 按请求结果查看数量、占比和最近一次请求时间，并查看各结果的请求量趋势。 |
 | **Performance** | 按模型查看 TPS、TTFT 的分位数和整体请求结果。点击模型可在弹窗中查看该模型在同一时段的结果占比及比率趋势。 |
@@ -168,7 +168,7 @@ Usage 和 Request logs 可同时选择多个模型。点击「应用筛选」查
 - TPS 为 `（输出 Token 数 − 1）÷（总耗时 − 首 Token 延迟）`，时间按秒计。至少有两个输出 Token 且首 Token 后的耗时大于零才计算 TPS。Usage 按模型对 TPS 和首 Token 延迟分别取算术平均，每项仅使用有该项测量值的请求。页面用「—」表示缺少测量值。
 - Token 总量是已上报的输入与输出之和，输入已含缓存读取量。缓存命中率用缓存读取总量除以输入总量，只统计同时上报有效输入和缓存读取量的请求。Usage、Endpoints 和 Models 按同一口径计算 Token，Models 的缓存命中率按 Usage 的口径计算各时段和选定范围的总计。
 - Performance 分别取 TPS 和 TTFT 的有效样本，用线性插值计算 P50、P75、P90、P95 和 P99。环形图按成功、失败、取消展示已结束请求的占比。折线图的成功率和失败率以成功数加失败数为分母，取消率以全部已结束请求数为分母。
-- 金额使用内置价表或显式指定的价格文件估算，只合计可计价的请求。价格文件出错时，请求和配额统计仍可查询。金额显示及错误处理见[价格表与费用估算](#价格表与费用估算)。
+- 金额使用内置价表或显式指定的价格文件估算，只合计可计算的费用。价格文件出错时，请求和配额统计仍可查询。金额显示及错误处理见[价格表与费用估算](#价格表与费用估算)。
 
 #### 界面与图表
 
@@ -189,13 +189,19 @@ Usage 和 Request logs 可同时选择多个模型。点击「应用筛选」查
 ./codex-pass --price ./prices.local.json req --codexpass-sqlite ./usage --time 1h --human
 ```
 
-自定义文件按字段覆盖内置价格表，未指定的字段和模型沿用内置值。新增模型须在 `short_context` 和 `long_context` 中分别提供非负 JSON 数字 `input`、`cached_input`、`output`，允许单价为零。模型名与日志中的模型名精确匹配。`unit` 支持 `per_token`，`context_threshold` 必须为正整数。若指定其他币种，则只使用外部文件提供的该币种完整模型报价。
+自定义文件按字段覆盖内置价格表，未指定的字段沿用内置值。模型名与日志中的模型名精确匹配。费率使用非负 JSON 数字，允许为零。若指定其他币种，则只使用外部文件提供的模型和工具费率。
 
-每条请求按输入 Token 总数（包含缓存命中 Token）选择价格：小于或等于 `context_threshold` 使用 `short_context`，超过阈值使用 `long_context`。先逐条计算，再按模型及全局合计，费用公式为：
+按总 Token 计价的模型在 `short_context` 和 `long_context` 中分别提供 `input`、`cached_input`、`output` 三项每 Token 单价。输入 Token 总数（包含缓存命中 Token）小于或等于 `context_threshold` 时用短上下文价。输入超过阈值时用长上下文价。逐条按下式估算后，再按模型及全局合计。
 
 `Price = (Input - Cached input) × input + Cached input × cached_input + Output × output`
 
 缓存写入 Token 使用普通输入价格，已包含在输入 Token 中；思考 Token 已包含在输出 Token 中，两者都不额外累加费用。`service_tier` 标识所选价格表的档位，并显示在查询输出中；当前日志未记录每条请求的服务档位，因此所有选中请求统一按合并后的价格表估算。
+
+图像和实时对话使用 OpenAI Standard 费率。`modalities` 中的 `text`、`image`、`audio` 分别填写每 Token 单价，按上游用量分项计算。`audio_per_minute` 是每分钟音频单价。`estimated_audio_per_minute` 是公开的每分钟参考估算，仅在分项不足以按 Token 估价且有音频时长时使用。 [OpenAI API 价格](https://developers.openai.com/api/docs/pricing#multimodal-models)
+
+`tools.web_search.per_call` 是独立联网搜索的每次调用费。每条成功的 `/v1/alpha/search` 或 `/codex/alpha/search` 日志按一次公开 API 工具费估算，默认 USD 0.01。有可计价的 Token 用量时，再加模型费用。历史记录可直接参与计算。[OpenAI API 工具定价](https://developers.openai.com/api/docs/pricing#tools)
+
+SQLite 的 `pricing_usage` 列保存分项用量、音频时长及 SVG 编写模型的用量。SVG 编写和图像渲染分别按各自的模型计价。实时对话逐轮累计有效明细，缺失轮次或缺少某类费率时，报表保留可计算的金额并标注 `(partial)`。读旧版日志时，缺失的明细按空值处理。只有建连记录的 WebRTC 通话和缺少用量的转写仍显示 `-`。
 
 以下三张命令行报表默认显示 `Price` 列，底部的 `Sum` 行合计金额。
 
@@ -205,7 +211,7 @@ Usage 和 Request logs 可同时选择多个模型。点击「应用筛选」查
 
 `Sum` 从请求明细合计，已有的 `All models` 行不会被重复计入。费用以精确十进制计算，仅在显示时四舍五入：小于 `1` 的金额最多保留五位小数，大于或等于 `1` 的金额最多保留三位小数，至少保留两位小数，例如 `USD 0.18915`、`USD 261.165`。`Price` 列显示币种和金额，并左对齐。`--human` 继续格式化请求次数和 Token 数，金额保持十进制显示。
 
-价格表缺少模型，或请求缺少输入、缓存命中、输出 Token 等计费用量时，单条费用显示 `-`。缓存命中 Token 超过输入 Token 等无效数据同样不计价。模型和总计仅累加可计算的请求，存在缺失项时标注 `(partial)`，并在表格后注明未能计价的请求数量；全部无法计价时显示 `- (partial)`。没有匹配请求时合计为零。网页金额也只合计可计价的请求，并标明部分估算。指定的价格文件无法读取或格式有误时，`sum` 和 `req` 会报错，网页金额卡片会提示检查配置，服务日志会记录原因。
+单条请求的费用全部无法计算时显示 `-`，只有部分费用可计算时显示金额与 `(partial)`。模型和总计累加可计算的费用，存在缺失项时也标注 `(partial)`，并在表格后分别注明完全缺少费用和只能估算部分费用的请求数。全部无法计价时，总计显示 `- (partial)`。没有匹配请求时合计为零，网页金额沿用相同的计算规则。指定的价格文件无法读取或格式有误时，`sum` 和 `req` 会报错，网页金额卡片会提示检查配置，服务日志会记录原因。
 
 ## 调用示例
 
@@ -262,10 +268,12 @@ curl http://127.0.0.1:8317/v1/chat/completions \
 
 `/v1` 入口使用本地 Key，浏览器也可通过 `realtime` 和 `openai-insecure-api-key.<本地 API Key>` 子协议完成 WebSocket 鉴权。代理使用已配置的 ChatGPT 登录凭证访问上游。两种 WebSocket 连接都计入定时重启的活跃请求数。
 
-- 录音转写接收含 `file` 和 `model` 的 multipart 表单，转发到 `/backend-api/transcribe`。实际转写模型由 ChatGPT 选择。结果支持 JSON 或纯文本。
-- 实时转写使用 `/backend-api/dictation/stream`，接受 Base64 编码的 24 kHz 单声道 PCM16LE。客户端手动提交每段录音，每段使用一个最长 5 分钟的上游会话，同一条客户端 WebSocket 可以继续转写下一段并沿用选定账号。
-- 两种语音对话都通过 `/backend-api/codex/realtime/calls` 建连。WebSocket 由代理在 24 kHz 单声道 PCM16LE 和上游 Opus 之间转换音频，WebRTC 则由客户端与上游直接交换媒体和 Realtime 事件。WebRTC 路由的 SQLite 成功状态对应建连响应。
-- 图像接口遵循各自前缀的鉴权规则，原样转发 Codex JSON 请求及上游响应。生成请求使用 `model` 和 `prompt`，编辑请求在 `images` 数组中提供参考图。启用 SQLite 后会记录上游上报的用量。
+- 录音转写接收含 `file` 和 `model` 的 multipart 表单，转发到 `/backend-api/transcribe`。实际转写模型由 ChatGPT 选择。用同一段合成语音请求流式输出、时间戳、字幕、说话人标注和 `logprobs` 时，上游均返回 HTTP 200 和同样结构的 JSON，仅有最终文本与音频资源信息。代理支持 `{"text":"..."}` 或纯文本，对这些需要上游额外数据的请求返回 HTTP 400。[OpenAI 文件转写接口](https://developers.openai.com/api/docs/guides/speech-to-text)
+- 实时转写使用 `/backend-api/dictation/stream`，接受 Base64 编码的 24 kHz 单声道 PCM16LE。客户端手动提交每段录音，每段使用一个最长 5 分钟的上游会话，同一条客户端 WebSocket 可以继续转写下一段并沿用选定账号。每条连接记录一行日志，模型列显示最后完成一段时配置的模型。报表按每段完成时的模型和音频时长估算费用。
+- 使用配置的 ChatGPT 登录凭证和 `gpt-realtime-1.5` 直连 `wss://chatgpt.com/backend-api/codex/realtime` 时，实测握手返回 HTTP 403。代理通过 `/backend-api/codex/realtime/calls` 建立 WebRTC 通话并收到了 `session.created`，音频经 Opus 音轨传输，事件经 `oai-events` 数据通道传输。代理主机需要能通过 UDP 访问上游媒体端点。
+- WebSocket 语音对话默认使用 24 kHz 单声道 PCM16LE（`audio/pcm`），也接受 8 kHz 单声道 G.711 μ-law（`audio/pcmu`）和 A-law（`audio/pcma`），代理在客户端格式和上游 Opus 之间双向转码。通过 `session.update` 的 `session.audio.input.format` 和 `session.audio.output.format` 独立设置输入与输出，`response.create` 的 `response.audio.output.format` 可覆盖单次回复的输出格式。[OpenAI Realtime 客户端事件](https://developers.openai.com/api/reference/resources/realtime/client-events)
+- `POST /v1/realtime/calls` 通过同一个 Codex 接口交换 SDP。后续媒体和 Realtime 事件由客户端与上游直接交换，SQLite 的成功状态对应建连响应。实测 Codex 上游的 `client_secrets` 返回 HTTP 404，通过 WebSocket 加入有效 `call_id` 对应的活跃通话返回 HTTP 403。
+- 图像接口遵循各自前缀的鉴权规则。生成请求使用 `model` 和 `prompt`，JSON 编辑请求在 `images` 数组中提供参考图。`/v1/images/edits` 也接受 multipart 的 `image`、`image[]` 和可选的 `mask` 文件，代理转为 Codex JSON。`/v1` 图像接口在 `stream: true` 时即时转发 SSE。多图请求收到第 `n` 个完成事件后才记为成功。若上游返回最终 JSON，先校验图片数量和用量，再逐图发送完成事件。各事件携带同一份整批用量，SQLite 只记录一次。缺少必要用量且无法推导时返回 HTTP 502。
 
 [音频和图像接口调用示例](README_ZH.md#音频和图像接口)
 

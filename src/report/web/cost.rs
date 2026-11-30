@@ -16,17 +16,19 @@ pub(super) fn totals(
 ) -> Result<Costs> {
     // The short/long context threshold applies to each individual request.
     let mut statement = db.prepare(
-        "SELECT started_at_ms, COALESCE(model, '(unknown)'), input_tokens, cache_read_tokens, output_tokens
+        "SELECT started_at_ms, COALESCE(model, '(unknown)'), input_tokens, cache_read_tokens, output_tokens,
+                pricing_usage, endpoint, outcome
          FROM request_logs WHERE started_at_ms <= ?",
     )?;
     let mut rows = statement.query([as_of_ms])?;
     let mut totals = Costs::default();
     while let Some(row) = rows.next()? {
-        let cost = prices.cost(
+        let cost = prices.estimate(
+            row.get_ref(6)?.as_str()?,
+            row.get_ref(7)?.as_str()?,
             row.get_ref(1)?.as_str()?,
-            row.get(2)?,
-            row.get(3)?,
-            row.get(4)?,
+            [row.get(2)?, row.get(3)?, row.get(4)?],
+            row.get::<_, Option<String>>(5)?.as_deref(),
         );
         totals.historical.add(cost.as_ref());
         if row.get::<_, i64>(0)? >= since_ms {

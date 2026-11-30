@@ -221,7 +221,7 @@ async fn grouped_time_filters_count_outcomes_and_keep_the_drill_down_stable() {
                 {"name": other, "requests": 1, "points": {"0": 1}}
             ])
         );
-        drill_links.push(href);
+        drill_links.push((path, href));
     }
     let (_, _, longer) = get(
         &app,
@@ -237,10 +237,31 @@ async fn grouped_time_filters_count_outcomes_and_keep_the_drill_down_stable() {
     );
 
     insert("backfilled", 300, model, endpoint, "success");
-    for href in drill_links {
+    for (path, href) in drill_links {
         let (status, _, logs) = get(&app, &href, "localhost").await;
         assert_eq!(status, StatusCode::OK);
         assert!(logs.contains(">4 requests</span>"));
+        let form = logs
+            .split_once(r#"aria-label="Request filters""#)
+            .unwrap()
+            .1
+            .split_once("</form>")
+            .unwrap()
+            .0;
+        let (before, picker) = form
+            .split_once(r#"<select id="endpoint" name="endpoint""#)
+            .unwrap();
+        let (options, after) = picker.split_once("</select>").unwrap();
+        assert!(before.contains(r#"<select id="time""#) && after.contains(r#"<select id="model""#));
+        assert_eq!(form.matches(r#"name="endpoint""#).count(), 1);
+        assert!(!form.contains("active-filter"));
+        assert!(options.contains(r#"value="other endpoint""#));
+        let selected = if path == "/endpoints" {
+            page::escape(endpoint)
+        } else {
+            String::new()
+        };
+        assert!(options.contains(&format!(r#"value="{selected}" selected>"#)));
         for id in ["first", "failed", "canceled", "last"] {
             assert!(logs.contains(&format!("Request ID {id}\"")), "{href}: {id}");
         }
@@ -549,18 +570,25 @@ async fn web_price_cards_share_default_overridden_and_invalid_prices() {
         )
         .unwrap();
     }
+    db.execute(
+        "INSERT INTO request_logs(request_id, started_at_ms, endpoint, outcome)
+         VALUES ('search', ?, 'codex/alpha/search', 'success')",
+        [Local::now().timestamp_millis()],
+    )
+    .unwrap();
     let patch = directory.path().join("prices.json");
     std::fs::write(
         &patch,
-        r#"{"models":{"gpt-6-astra":{"short_context":{"input":0.00002}}}}"#,
+        r#"{"models":{"gpt-6-astra":{"short_context":{"input":0.00002}}},
+            "tools":{"web_search":{"per_call":0.03}}}"#,
     )
     .unwrap();
     let missing = directory.path().join("missing.json");
     let client = reqwest::Client::new();
     let pool = Pool::load(&["testdata/mock_auth.json".into()], client.clone()).unwrap();
     for (path, expected) in [
-        (None, "USD 1.20"),
-        (Some(patch.as_path()), "USD 2.20"),
+        (None, "USD 1.21"),
+        (Some(patch.as_path()), "USD 2.23"),
         (Some(missing.as_path()), "Check the configured price table."),
     ] {
         let settings = OverviewSettings::new(path, pool.clone(), client.clone());
@@ -569,6 +597,9 @@ async fn web_price_cards_share_default_overridden_and_invalid_prices() {
             let (status, _, body) = get(&app, route, "localhost").await;
             assert_eq!(status, StatusCode::OK);
             assert!(body.contains(expected), "missing {expected} on {route}");
+            if path != Some(missing.as_path()) {
+                assert!(body.contains(">Partial amount</span>"), "{route}");
+            }
         }
     }
 }
@@ -796,11 +827,10 @@ async fn filters_live_usage_and_escapes_page_content() {
     assert_eq!(headers[header::CACHE_CONTROL], "no-store");
     assert!(body.contains("75.00%"));
     assert!(body.contains("gpt-&lt;example&gt;&amp;other,third") && !body.contains(model));
-    assert!(
-        !body.contains("too-old")
-            && !body.contains("wrong-model")
-            && !body.contains("wrong-outcome")
-    );
+    assert!(body.contains(r#"data-id="selected""#));
+    for id in ["too-old", "wrong-model", "wrong-outcome"] {
+        assert!(!body.contains(&format!(r#"data-id="{id}""#)));
+    }
     assert_eq!(
         get(&app, &path, "unrecognized.example").await.0,
         StatusCode::FORBIDDEN
@@ -939,7 +969,8 @@ fn pagination_and_totals_use_matching_rows_across_pages() {
         ),
         (30, 20, 10, 2)
     );
-    assert_eq!(first.models, [model]);
+    assert_eq!(first.filters.models, [model]);
+    assert_eq!(first.filters.endpoints, ["responses"]);
     assert_eq!(
         (first.entries.len(), first.entries[0].request_id.as_str()),
         (25, "request-29")

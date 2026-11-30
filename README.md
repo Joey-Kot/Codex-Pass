@@ -124,7 +124,7 @@ curl --fail --silent --show-error http://127.0.0.1:8317/healthz
 | [Image Generation](#image-generation) | `POST /v1/images/generations` · `POST /codex/images/generations` |
 | [Image Editing](#image-editing) | `POST /v1/images/edits` · `POST /codex/images/edits` |
 
-All six features use the ChatGPT credentials configured in the proxy. The examples use the default listener. Replace `sk-local-secret` with your local key. With `--codex` enabled, use the same image requests by replacing `/v1` with `/codex` and omitting the local authorization header.
+All six features use the ChatGPT credentials configured in the proxy. The examples use the default listener. Replace `sk-local-secret` with your local key. With `--codex` enabled, use the JSON examples for images by replacing `/v1` with `/codex` and omitting the local authorization header.
 
 #### Audio transcription
 
@@ -137,7 +137,7 @@ curl --fail-with-body http://127.0.0.1:8317/v1/audio/transcriptions \
   -F 'model=gpt-transcribe'
 ```
 
-The default response is `{"text":"..."}`. Set `response_format=text` for plain text. The upload is subject to the configured request body limit. Requests for streaming output, timestamps, speaker labels, or subtitles receive HTTP 400. Logs record request metadata and outcomes.
+The upstream returns the final transcript in one JSON response. The default response is `{"text":"..."}`, and `response_format=text` returns plain text. Requests for streaming, timestamps, subtitles, speaker labels, or logprobs receive HTTP 400. The configured request body limit applies.
 
 #### Realtime transcription
 
@@ -200,11 +200,13 @@ async def main():
 asyncio.run(main())
 ```
 
-The final text comes from `conversation.item.input_audio_transcription.completed`. Each turn gets a five-minute upstream dictation session. The same WebSocket accepts subsequent turns. The duration in the completion event is calculated from the audio sent for that turn. The session accepts a transcription model name for SDK compatibility. ChatGPT selects the actual model. [Realtime transcription protocol](https://developers.openai.com/api/docs/guides/realtime-transcription)
+The final text comes from `conversation.item.input_audio_transcription.completed`. Each turn opens a WebSocket dictation session of up to five minutes at ChatGPT's `/backend-api/dictation/stream`. The same client WebSocket accepts subsequent turns. Each completion reports the duration of audio sent for that turn. The session accepts a model name for SDK compatibility, and reports use that name and the duration to estimate the turn's cost. ChatGPT selects the actual model. [Realtime transcription protocol](https://developers.openai.com/api/docs/guides/realtime-transcription)
 
 #### Realtime WebSocket voice conversation
 
-The proxy creates a Codex WebRTC call upstream and relays audio and events over the client WebSocket. The proxy host needs UDP connectivity to the upstream media endpoint. This one-turn example commits `input.wav`, requests a response, and saves the returned audio as `reply.wav`. Save it as `voice_ws.py` and run `.venv/bin/python voice_ws.py`.
+The upstream Codex WebSocket returned HTTP 403 in testing. Codex-Pass bridges the client WebSocket over an upstream WebRTC call, which requires UDP connectivity. Input and output each support 24 kHz mono PCM16LE (`audio/pcm`) and 8 kHz mono G.711 (`audio/pcmu` or `audio/pcma`).
+
+This one-turn example commits `input.wav`, requests a response, and saves the returned audio as `reply.wav`. Save it as `voice_ws.py` and run `.venv/bin/python voice_ws.py`.
 
 ```python
 import json
@@ -278,6 +280,8 @@ curl --fail-with-body -D - -o answer.sdp \
 
 You can also submit the offer as `application/sdp`. The default model is `gpt-realtime-1.5`. Codex-Pass creates the call at `/backend-api/codex/realtime/calls` and logs the setup outcome. A successful request returns HTTP 201, an SDP answer, and a `Location` header containing the call ID. Apply `answer.sdp` as the remote description of the same peer connection. The client then exchanges audio and Realtime events directly with the upstream over WebRTC. [OpenAI WebRTC guide](https://developers.openai.com/api/docs/guides/voice-webrtc?voice-api=realtime)
 
+This route uses the local API key. In testing, the upstream Codex endpoint `/backend-api/codex/realtime/client_secrets` returned HTTP 404, and attaching a WebSocket to an active call at `/backend-api/codex/realtime?call_id=...` returned HTTP 403.
+
 #### Image Generation
 
 Send a Codex image model and a `prompt` in the JSON body. When the upstream returns Base64 image data, read it from `data[].b64_json`.
@@ -291,7 +295,17 @@ curl --fail-with-body http://127.0.0.1:8317/v1/images/generations \
 
 #### Image Editing
 
-Send the edit instruction as `prompt` and the reference image in the `images` array in Codex JSON. This example reads `reference.png` and submits it as a data URL.
+Upload a reference image to `/v1/images/edits` as the multipart field `image` or repeat `image[]` for multiple references. You can also upload a PNG in the optional `mask` field. The proxy encodes the files as data URLs for the Codex backend. [OpenAI image editing reference](https://developers.openai.com/api/reference/resources/images/methods/edit)
+
+```bash
+curl --fail-with-body http://127.0.0.1:8317/v1/images/edits \
+  -H 'Authorization: Bearer sk-local-secret' \
+  -F 'model=gpt-image-2' \
+  -F 'prompt=Add a red scarf to the fox' \
+  -F 'image=@reference.png'
+```
+
+For JSON edits, put the references in the `images` array. This example sends `reference.png` as a data URL.
 
 ```bash
 curl --fail-with-body http://127.0.0.1:8317/v1/images/edits \
@@ -308,7 +322,7 @@ curl --fail-with-body http://127.0.0.1:8317/v1/images/edits \
 EOF
 ```
 
-Both image routes forward the Codex JSON request and the upstream response as received. SQLite logs include token counts reported by the upstream when enabled.
+With `stream: true` in JSON or `-F 'stream=true'` in an edit form, the `/v1` image routes forward upstream SSE as it arrives. Preview events depend on the upstream. If the backend returns final JSON, the proxy sends one `image_generation.completed` or `image_edit.completed` event per image. Each event carries the same request-wide token usage. Count it once per batch, as SQLite does. An incomplete JSON batch or insufficient usage data returns HTTP 502.
 
 ### Start from the command line
 
@@ -375,7 +389,7 @@ Open the [local dashboard](http://127.0.0.1:8888/). It listens on loopback by de
 | --- | --- | --- |
 | Overview | Request counts, success rates by model, estimated costs, remaining quotas and reset times | <a href="UI-Design/DesktopUI/Overview.light.svg"><img src="UI-Design/DesktopUI/Overview.light.svg" alt="Overview preview" width="260"></a> |
 | Usage | Request filters, token totals by model, average TPS and first-token latency, request and token trends, cache hit rates | <a href="UI-Design/DesktopUI/Usage.light.svg"><img src="UI-Design/DesktopUI/Usage.light.svg" alt="Usage preview" width="260"></a> |
-| Request logs | Individual requests (last 24 hours by default), time/model/outcome filters, TPS and first-token latency, CSV export, copy as Markdown | <a href="UI-Design/DesktopUI/Request%20logs.light.svg"><img src="UI-Design/DesktopUI/Request%20logs.light.svg" alt="Request logs preview" width="260"></a> |
+| Request logs | Individual requests (last 24 hours by default), time/endpoint/model/outcome filters, TPS and first-token latency, CSV export, copy as Markdown | <a href="UI-Design/DesktopUI/Request%20logs.light.svg"><img src="UI-Design/DesktopUI/Request%20logs.light.svg" alt="Request logs preview" width="260"></a> |
 | Endpoints | Request and token totals by endpoint, outcome breakdown, usage trends, links to matching request logs | <a href="UI-Design/DesktopUI/Endpoints.light.svg"><img src="UI-Design/DesktopUI/Endpoints.light.svg" alt="Endpoints preview" width="260"></a> |
 | Models | Request and token totals by model, outcome breakdown, usage and cache hit rate trends, links to matching request logs | <a href="UI-Design/DesktopUI/Models.light.svg"><img src="UI-Design/DesktopUI/Models.light.svg" alt="Models preview" width="260"></a> |
 | Outcomes | Request counts and shares by outcome, latest request times, request trends, links to matching request logs | <a href="UI-Design/DesktopUI/Outcomes.light.svg"><img src="UI-Design/DesktopUI/Outcomes.light.svg" alt="Outcomes preview" width="260"></a> |
@@ -454,7 +468,9 @@ The binary includes the rates from [prices.example.json](prices.example.json). T
 {"models": {"gpt-6-astra": {"short_context": {"output": 0.00006}}}}
 ```
 
-Omitted fields inherit their built-in values. For a new model, provide `input`, `cached_input`, and `output` in both `short_context` and `long_context`. If you specify a different currency, supply complete rates for each model you want priced in that currency. CLI reports return an error for an unreadable or invalid override file.
+Omitted fields inherit their built-in values. For models priced by total tokens, provide `input`, `cached_input`, and `output` in both `short_context` and `long_context`. Image and Realtime models use separate text, image, and audio rates under `modalities`. Duration-based transcription uses `audio_per_minute`. If you specify a different currency, supply the model and tool rates you want to use in that currency. CLI reports return an error for an unreadable or invalid override file.
+
+Reports count each successful standalone web search request as one call at the public OpenAI API rate of USD 0.01. Set `tools.web_search.per_call` to override it. When reported token usage can be priced, reports add that cost to the call fee. Call-fee-only estimates are marked partial. [OpenAI API tool pricing](https://developers.openai.com/api/docs/pricing#tools)
 
 #### Account queries and resets
 

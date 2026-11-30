@@ -124,7 +124,7 @@ curl --fail --silent --show-error http://127.0.0.1:8317/healthz
 | [图像生成](#图像生成) | `POST /v1/images/generations` · `POST /codex/images/generations` |
 | [图像编辑](#图像编辑) | `POST /v1/images/edits` · `POST /codex/images/edits` |
 
-这六项功能都使用代理配置的 ChatGPT 登录凭证。示例使用默认监听地址，将 `sk-local-secret` 换成本地 API Key。启用 `--codex` 后，图像请求也可以走 `/codex` 入口。把示例路径里的 `/v1` 换成 `/codex`，并去掉本地鉴权头。
+这六项功能都使用代理配置的 ChatGPT 登录凭证。示例使用默认监听地址，将 `sk-local-secret` 换成本地 API Key。启用 `--codex` 后，可将图像 JSON 示例路径中的 `/v1` 换成 `/codex`，并去掉本地鉴权头。
 
 #### 录音转写
 
@@ -137,7 +137,7 @@ curl --fail-with-body http://127.0.0.1:8317/v1/audio/transcriptions \
   -F 'model=gpt-transcribe'
 ```
 
-默认返回 `{"text":"..."}`，设置 `response_format=text` 可返回纯文本。文件受代理的请求体上限约束。请求流式输出、时间戳、说话人标注或字幕格式会收到 HTTP 400。日志记录请求元数据和结果。
+上游一次性返回最终转写文本。默认响应为 `{"text":"..."}`，也可用 `response_format=text` 返回纯文本。请求流式输出、时间戳、字幕、说话人标注或 `logprobs` 会收到 HTTP 400。文件受代理的请求体上限约束。
 
 #### 实时转写
 
@@ -200,11 +200,13 @@ async def main():
 asyncio.run(main())
 ```
 
-最终文字见 `conversation.item.input_audio_transcription.completed`。每段上游听写会话有效期为 5 分钟，同一条 WebSocket 可以继续转写下一段。完成事件里的时长按该段实际发送的音频计算。会话接受转写模型名以兼容 SDK，实际模型由 ChatGPT 选择。[实时转写协议](https://developers.openai.com/api/docs/guides/realtime-transcription)
+最终文字见 `conversation.item.input_audio_transcription.completed`。每段通过 ChatGPT 的 `/backend-api/dictation/stream` 建立最长 5 分钟的 WebSocket 听写会话，同一条客户端 WebSocket 可以继续转写下一段。完成事件里的时长按该段实际发送的音频计算。会话接受转写模型名以兼容 SDK，报表按该段配置的模型和时长估算费用。实际模型由 ChatGPT 选择。[实时转写协议](https://developers.openai.com/api/docs/guides/realtime-transcription)
 
 #### WebSocket 语音对话
 
-代理建立上游 Codex WebRTC 通话，再通过客户端 WebSocket 转发音频和事件。代理主机需要能通过 UDP 访问上游媒体端点。下面的示例提交 `input.wav`，请求模型回答，并把回复音频保存为 `reply.wav`。将示例保存为 `voice_ws.py`，运行 `.venv/bin/python voice_ws.py`。
+直连上游 Codex WebSocket 实测返回 HTTP 403。Codex-Pass 通过上游 WebRTC 通话桥接客户端 WebSocket，代理主机需能通过 UDP 访问上游。输入和输出均支持 24 kHz 单声道 PCM16LE（`audio/pcm`）以及 8 kHz 单声道 G.711（`audio/pcmu` 或 `audio/pcma`）。
+
+下面的示例提交 `input.wav`，请求模型回答，并把回复音频保存为 `reply.wav`。将示例保存为 `voice_ws.py`，运行 `.venv/bin/python voice_ws.py`。
 
 ```python
 import json
@@ -278,6 +280,8 @@ curl --fail-with-body -D - -o answer.sdp \
 
 也可以直接提交 `application/sdp` 请求体。默认模型为 `gpt-realtime-1.5`。Codex-Pass 向 `/backend-api/codex/realtime/calls` 建连并记录建连结果。成功时返回 HTTP 201、SDP answer，以及含通话 ID 的 `Location` 响应头。把 `answer.sdp` 作为远端描述应用到生成 offer 的连接，客户端便可直接通过 WebRTC 与上游收发音频和 Realtime 事件。[OpenAI WebRTC 指南](https://developers.openai.com/api/docs/guides/voice-webrtc?voice-api=realtime)
 
+此路由使用本地 API Key。实测 Codex 上游的 `/backend-api/codex/realtime/client_secrets` 返回 HTTP 404，使用有效的 `call_id` 从 `/backend-api/codex/realtime?call_id=...` 接入活跃通话也返回 HTTP 403。
+
 #### 图像生成
 
 在 JSON 中指定图像模型和 `prompt`。上游返回 Base64 图像时，可从 `data[].b64_json` 读取。
@@ -291,7 +295,17 @@ curl --fail-with-body http://127.0.0.1:8317/v1/images/generations \
 
 #### 图像编辑
 
-在 Codex JSON 中将编辑要求放入 `prompt`，参考图放入 `images` 数组。下面读取当前目录中的 `reference.png`，将它作为数据 URL 提交。
+向 `/v1/images/edits` 上传单张参考图时，使用 multipart 表单的 `image` 字段。上传多张时，重复使用 `image[]` 字段。也可以通过可选的 `mask` 字段上传 PNG 蒙版。代理将文件编码为数据 URL 后转发给 Codex 后端。 [OpenAI 图像编辑接口](https://developers.openai.com/api/reference/resources/images/methods/edit)
+
+```bash
+curl --fail-with-body http://127.0.0.1:8317/v1/images/edits \
+  -H 'Authorization: Bearer sk-local-secret' \
+  -F 'model=gpt-image-2' \
+  -F 'prompt=给狐狸加一条红色围巾' \
+  -F 'image=@reference.png'
+```
+
+使用 JSON 编辑时，将参考图放入 `images` 数组。下面将 `reference.png` 作为数据 URL 提交。
 
 ```bash
 curl --fail-with-body http://127.0.0.1:8317/v1/images/edits \
@@ -308,7 +322,7 @@ curl --fail-with-body http://127.0.0.1:8317/v1/images/edits \
 EOF
 ```
 
-两个图像接口均原样转发 Codex JSON 请求和上游响应。启用 SQLite 日志后，代理会记录上游上报的 Token 用量。
+`/v1` 的图像生成和编辑接口支持 `stream: true`，编辑表单也可以用 `-F 'stream=true'`。代理即时转发上游 SSE，预览图取决于上游。若后端返回最终 JSON，每张图会产生一个 `image_generation.completed` 或 `image_edit.completed` 事件。每个事件都包含同一份整批 Token 用量，统计时只计一次，SQLite 也按整批记录。返回的图片数量或用量明细不足时，代理返回 HTTP 502。
 
 ### 命令行启动
 
@@ -375,7 +389,7 @@ export CODEXPASS_SQLITE=./usage
 | --- | --- | --- |
 | Overview（概览） | 请求量，各模型成功率，费用估算，账号剩余额度和重置时间 | <a href="UI-Design/DesktopUI/Overview.light.svg"><img src="UI-Design/DesktopUI/Overview.light.svg" alt="Overview（概览）预览" width="260"></a> |
 | Usage（用量） | 多条件筛选，按模型汇总 Token，平均 TPS 和首 Token 延迟，请求量和 Token 用量趋势，缓存命中率 | <a href="UI-Design/DesktopUI/Usage.light.svg"><img src="UI-Design/DesktopUI/Usage.light.svg" alt="Usage（用量）预览" width="260"></a> |
-| Request logs（请求日志） | 请求明细（默认最近 24 小时），按时间、模型和结果筛选，TPS 和首 Token 延迟，导出 CSV，复制为 Markdown | <a href="UI-Design/DesktopUI/Request%20logs.light.svg"><img src="UI-Design/DesktopUI/Request%20logs.light.svg" alt="Request logs（请求日志）预览" width="260"></a> |
+| Request logs（请求日志） | 请求明细（默认最近 24 小时），按时间、端点、模型和结果筛选，TPS 和首 Token 延迟，导出 CSV，复制为 Markdown | <a href="UI-Design/DesktopUI/Request%20logs.light.svg"><img src="UI-Design/DesktopUI/Request%20logs.light.svg" alt="Request logs（请求日志）预览" width="260"></a> |
 | Endpoints（端点） | 按接口汇总请求量和 Token，查看请求结果分布，查看用量趋势，跳转到对应的请求日志 | <a href="UI-Design/DesktopUI/Endpoints.light.svg"><img src="UI-Design/DesktopUI/Endpoints.light.svg" alt="Endpoints（端点）预览" width="260"></a> |
 | Models（模型） | 按模型汇总请求量和 Token，查看请求结果分布，查看用量和缓存命中率趋势，跳转到对应的请求日志 | <a href="UI-Design/DesktopUI/Models.light.svg"><img src="UI-Design/DesktopUI/Models.light.svg" alt="Models（模型）预览" width="260"></a> |
 | Outcomes（请求结果） | 各结果的请求量和占比，最近一次请求时间，请求量趋势，跳转到对应的请求日志 | <a href="UI-Design/DesktopUI/Outcomes.light.svg"><img src="UI-Design/DesktopUI/Outcomes.light.svg" alt="Outcomes（请求结果）预览" width="260"></a> |
@@ -454,7 +468,9 @@ CODEXPASS_SQLITE=./usage ./codex-pass req --asc --num 10
 {"models": {"gpt-6-astra": {"short_context": {"output": 0.00006}}}}
 ```
 
-省略的字段沿用内置值。新增模型需在 `short_context` 和 `long_context` 中分别提供 `input`、`cached_input`、`output` 三项单价。若指定其他币种，请为需要计价的每个模型填写该币种的完整报价。命令行报表遇到无法读取或无效的价格文件会报错。
+省略的字段沿用内置值。针对按总 Token 计价的模型，在 `short_context` 和 `long_context` 中分别提供 `input`、`cached_input`、`output` 三项单价。图像和实时对话在 `modalities` 中按文本、图像、音频分别报价。按时长收费的转写使用 `audio_per_minute`。指定其他币种时，需填写要使用的模型和工具在该币种下的费率。命令行报表遇到无法读取或无效的价格文件会报错。
+
+报表把每条成功的独立联网搜索请求按一次调用估算，默认采用 OpenAI API 公开费率 USD 0.01，可在 `tools.web_search.per_call` 中覆盖。上游上报的 Token 用量可计价时，报表将其与调用费相加。只能计算调用费时，报表标记为部分估算。[OpenAI API 工具定价](https://developers.openai.com/api/docs/pricing#tools)
 
 #### 账户查询与重置
 

@@ -3,6 +3,11 @@
   "unit": "per_token",
   "service_tier": "standard",
   "context_threshold": 272000,
+  "tools": {
+    "web_search": {
+      "per_call": 0.01
+    }
+  },
   "models": {
     "gpt-6.2-sol": {
       "short_context": {
@@ -134,6 +139,180 @@
         "input": 0.00001,
         "cached_input": 0.000001,
         "output": 0.000045
+      }
+    },
+    "gpt-image-2": {
+      "modalities": {
+        "text": {"input": 0.000005, "cached_input": 0.00000125},
+        "image": {"input": 0.000008, "cached_input": 0.000002, "output": 0.00003}
+      }
+    },
+    "gpt-image-2-2026-04-21": {
+      "modalities": {
+        "text": {"input": 0.000005, "cached_input": 0.00000125},
+        "image": {"input": 0.000008, "cached_input": 0.000002, "output": 0.00003}
+      }
+    },
+    "gpt-image-2.5-sunburst": {
+      "modalities": {
+        "text": {"input": 0.000005, "cached_input": 0.00000125},
+        "image": {"input": 0.000008, "cached_input": 0.000002, "output": 0.00003}
+      }
+    },
+    "gpt-image-2.5-sunburst-2026-09-08": {
+      "modalities": {
+        "text": {"input": 0.000005, "cached_input": 0.00000125},
+        "image": {"input": 0.000008, "cached_input": 0.000002, "output": 0.00003}
+      }
+    },
+    "gpt-image-2.5-flare": {
+      "modalities": {
+        "text": {"input": 0.000005, "cached_input": 0.00000125},
+        "image": {"input": 0.000008, "cached_input": 0.000002, "output": 0.00003}
+      }
+    },
+    "gpt-image-2.5-flare-2026-09-08": {
+      "modalities": {
+        "text": {"input": 0.000005, "cached_input": 0.00000125},
+        "image": {"input": 0.000008, "cached_input": 0.000002, "output": 0.00003}
+      }
+    },
+    "gpt-image-2.6-sunburst": {
+      "modalities": {
+        "text": {"input": 0.000005, "cached_input": 0.00000125},
+        "image": {"input": 0.000008, "cached_input": 0.000002, "output": 0.00003}
+      }
+    },
+    "gpt-image-2.6-flare": {
+      "modalities": {
+        "text": {"input": 0.000005, "cached_input": 0.00000125},
+        "image": {"input": 0.000008, "cached_input": 0.000002, "output": 0.00003}
+      }
+    },
+    "gpt-image-1.5": {
+      "modalities": {
+        "text": {"input": 0.000005, "cached_input": 0.00000125, "output": 0.00001},
+        "image": {"input": 0.000008, "cached_input": 0.000002, "output": 0.000032}
+      }
+    },
+    "gpt-image-1.5-2025-12-16": {
+      "modalities": {
+        "text": {"input": 0.000005, "cached_input": 0.00000125, "output": 0.00001},
+        "image": {"input": 0.000008, "cached_input": 0.000002, "output": 0.000032}
+      }
+    },
+    "chatgpt-image-latest": {
+      "modalities": {
+        "text": {"input": 0.000005, "cached_input": 0.00000125, "output": 0.00001},
+        "image": {"input": 0.000008, "cached_input": 0.000002, "output": 0.000032}
+      }
+    },
+    "gpt-image-1-mini": {
+      "modalities": {
+        "text": {"input": 0.000002, "cached_input": 0.0000002},
+        "image": {"input": 0.0000025, "cached_input": 0.00000025, "output": 0.000008}
+      }
+    },
+    "gpt-transcribe": {
+      "audio_per_minute": 0.0045
+    },
+    "gpt-live-transcribe": {
+      "audio_per_minute": 0.017
+    },
+    "gpt-realtime-whisper": {
+      "audio_per_minute": 0.017
+    },
+    "gpt-realtime-translate": {
+      "audio_per_minute": 0.034
+    },
+    "whisper-1": {
+      "audio_per_minute": 0.006
+    },
+    "gpt-4o-transcribe": {
+      "modalities": {
+        "text": {"input": 0.0000025, "output": 0.00001},
+        "audio": {"input": 0.000006}
+      },
+      "estimated_audio_per_minute": 0.006
+    },
+    "gpt-4o-mini-transcribe": {
+      "modalities": {
+        "text": {"input": 0.00000125, "output": 0.000005}
+      },
+      "estimated_audio_per_minute": 0.003
+    },
+    "gpt-4o-mini-transcribe-2025-03-20": {
+      "modalities": {
+        "text": {"input": 0.00000125, "output": 0.000005}
+      },
+      "estimated_audio_per_minute": 0.003
+    },
+    "gpt-4o-mini-transcribe-2025-12-15": {
+      "modalities": {
+        "text": {"input": 0.00000125, "output": 0.000005}
+      },
+      "estimated_audio_per_minute": 0.003
+    },
+    "gpt-4o-transcribe-diarize": {
+      "modalities": {
+        "text": {"input": 0.0000025, "output": 0.00001}
+      },
+      "estimated_audio_per_minute": 0.006
+    },
+    "gpt-realtime": {
+      "modalities": {
+        "text": {"input": 0.000004, "cached_input": 0.0000004, "output": 0.000016},
+        "audio": {"input": 0.000032, "cached_input": 0.0000004, "output": 0.000064},
+        "image": {"input": 0.000005, "cached_input": 0.0000005}
+      }
+    },
+    "gpt-realtime-2025-08-28": {
+      "modalities": {
+        "text": {"input": 0.000004, "cached_input": 0.0000004, "output": 0.000016},
+        "audio": {"input": 0.000032, "cached_input": 0.0000004, "output": 0.000064},
+        "image": {"input": 0.000005, "cached_input": 0.0000005}
+      }
+    },
+    "gpt-realtime-1.5": {
+      "modalities": {
+        "text": {"input": 0.000004, "cached_input": 0.0000004, "output": 0.000016},
+        "audio": {"input": 0.000032, "cached_input": 0.0000004, "output": 0.000064},
+        "image": {"input": 0.000005, "cached_input": 0.0000005}
+      }
+    },
+    "gpt-realtime-mini": {
+      "modalities": {
+        "text": {"input": 0.0000006, "cached_input": 0.00000006, "output": 0.0000024},
+        "audio": {"input": 0.00001, "cached_input": 0.0000003, "output": 0.00002},
+        "image": {"input": 0.0000008, "cached_input": 0.00000008}
+      }
+    },
+    "gpt-realtime-mini-2025-12-15": {
+      "modalities": {
+        "text": {"input": 0.0000006, "cached_input": 0.00000006, "output": 0.0000024},
+        "audio": {"input": 0.00001, "cached_input": 0.0000003, "output": 0.00002},
+        "image": {"input": 0.0000008, "cached_input": 0.00000008}
+      }
+    },
+    "gpt-realtime-2": {
+      "modalities": {
+        "text": {"input": 0.000004, "cached_input": 0.0000004, "output": 0.000024},
+        "audio": {"input": 0.000032, "cached_input": 0.0000004, "output": 0.000064},
+        "image": {"input": 0.000005, "cached_input": 0.0000005}
+      }
+    },
+    "gpt-realtime-2.1": {
+      "modalities": {
+        "text": {"input": 0.000004, "cached_input": 0.0000004, "output": 0.000024},
+        "audio": {"input": 0.000032, "cached_input": 0.0000004, "output": 0.000064},
+        "image": {"input": 0.000005, "cached_input": 0.0000005}
+      }
+    },
+    "gpt-realtime-2.1-mini": {
+      "modalities": {
+        "text": {"input": 0.0000006, "cached_input": 0.00000006, "output": 0.0000024},
+        "audio": {"input": 0.00001, "cached_input": 0.0000003, "output": 0.00002},
+        "image": {"input": 0.0000008, "cached_input": 0.00000008}
       }
     }
   }

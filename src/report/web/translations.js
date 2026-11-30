@@ -125,7 +125,6 @@ const dashboardMessages = {
   "Choose end date and time": ["选择结束日期和时间", "Choisir la date et l’heure de fin", "Enddatum und Uhrzeit wählen", "Scegli data e ora di fine", "終了日時を選択"],
   "model in the request history": ["个模型曾用于请求", "modèle dans l’historique des requêtes", "Modell im Anfrageverlauf", "modello nella cronologia delle richieste", "種類のモデルがリクエスト履歴にあります"],
   "models in the request history": ["个模型曾用于请求", "modèles dans l’historique des requêtes", "Modelle im Anfrageverlauf", "modelli nella cronologia delle richieste", "種類のモデルがリクエスト履歴にあります"],
-  "Clear endpoint filter": ["清除端点筛选", "Effacer le filtre de point de terminaison", "Endpunktfilter aufheben", "Rimuovi filtro endpoint", "エンドポイントの絞り込みを解除"],
 
   "Model": ["模型", "Modèle", "Modell", "Modello", "モデル"],
   "Endpoint": ["端点", "Point de terminaison", "Endpunkt", "Endpoint", "エンドポイント"],

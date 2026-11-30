@@ -7,14 +7,14 @@ pub mod web;
 
 use crate::cli::ReportOptions;
 use anyhow::{Context, Result, ensure};
-use bigdecimal::BigDecimal;
 use chrono::{Local, TimeZone};
-use price::PriceTotal;
+use price::{CostEstimate, PriceTotal};
 use rusqlite::{Connection, Row, params_from_iter, types::Value};
 use std::{collections::BTreeMap, fmt::Write, io::Write as IoWrite};
 
 pub use format::ascii_table;
 pub use price::Prices;
+pub(crate) use price::PricingUsage;
 pub use store::{Completion, Record, Store};
 
 pub fn run(options: &ReportOptions) -> i32 {
@@ -66,6 +66,8 @@ struct Usage {
     cache_read: Option<i64>,
     cache_write: Option<i64>,
     reasoning: Option<i64>,
+    pricing_usage: Option<String>,
+    endpoint: String,
 }
 
 impl Usage {
@@ -78,12 +80,14 @@ impl Usage {
             cache_read: row.get(4)?,
             cache_write: row.get(5)?,
             reasoning: row.get(6)?,
+            pricing_usage: row.get(7)?,
+            endpoint: row.get(8)?,
         })
     }
 }
 
 impl Aggregate {
-    fn add(&mut self, usage: &Usage, cost: Option<&BigDecimal>) -> Result<()> {
+    fn add(&mut self, usage: &Usage, cost: Option<&CostEstimate>) -> Result<()> {
         match usage.outcome.as_str() {
             "success" => self.success += 1,
             "failure" => self.failed += 1,
@@ -130,7 +134,7 @@ fn query(
 ) -> Result<Report> {
     let details = options.command == "req";
     let mut sql = String::from(
-        "SELECT COALESCE(model,'(unknown)'),outcome,input_tokens,output_tokens,cache_read_tokens,cache_write_tokens,reasoning_tokens",
+        "SELECT COALESCE(model,'(unknown)'),outcome,input_tokens,output_tokens,cache_read_tokens,cache_write_tokens,reasoning_tokens,pricing_usage,endpoint",
     );
     if details {
         sql.push_str(",started_at_ms,finished_at_ms");
@@ -163,7 +167,13 @@ fn query(
     let mut report = Report::default();
     while let Some(row) = rows.next()? {
         let usage = Usage::from_row(row)?;
-        let cost = prices.cost(&usage.model, usage.input, usage.cache_read, usage.output);
+        let cost = prices.estimate(
+            &usage.endpoint,
+            &usage.outcome,
+            &usage.model,
+            [usage.input, usage.cache_read, usage.output],
+            usage.pricing_usage.as_deref(),
+        );
         report.total.add(&usage, cost.as_ref())?;
         report
             .models
@@ -173,8 +183,8 @@ fn query(
         if details {
             report.details.push(detail_row(
                 &usage,
-                row.get(7)?,
-                row.get(8)?,
+                row.get(9)?,
+                row.get(10)?,
                 options.human,
                 prices,
                 cost.as_ref(),
@@ -208,7 +218,7 @@ fn detail_row(
     finish: Option<i64>,
     human: bool,
     prices: &Prices,
-    cost: Option<&BigDecimal>,
+    cost: Option<&CostEstimate>,
 ) -> Result<Vec<String>> {
     Ok(vec![
         request_time(start)?,
@@ -217,7 +227,8 @@ fn detail_row(
         format::token_pair(usage.input, usage.cache_read, human),
         format::token_pair(usage.output, usage.reasoning, human),
         cache_hit(usage.input, usage.cache_read),
-        cost.map(|n| prices.format(n)).unwrap_or_else(|| "-".into()),
+        cost.map(|cost| cost.format(prices))
+            .unwrap_or_else(|| "-".into()),
     ])
 }
 
@@ -239,7 +250,7 @@ fn render(options: &ReportOptions, data: Report, prices: &Prices) -> String {
     out.push_str(")\n\n");
     writeln!(
         out,
-        "Pricing: {}, per_token, service tier: {}\n",
+        "Pricing: {}, service tier: {}\n",
         prices.currency, prices.service_tier
     )
     .unwrap();
@@ -328,7 +339,20 @@ fn render(options: &ReportOptions, data: Report, prices: &Prices) -> String {
         ));
     }
     if data.total.price.missing > 0 {
-        writeln!(out, "\nPartial prices exclude {} request(s) with missing model rates or missing/invalid usage.", data.total.price.missing).unwrap();
+        writeln!(
+            out,
+            "\nPartial prices exclude {} request(s) with missing model rates or missing/invalid usage.",
+            data.total.price.missing
+        )
+        .unwrap();
+    }
+    if data.total.price.partial > 0 {
+        writeln!(
+            out,
+            "\nEstimates include only the available charges for {} request(s).",
+            data.total.price.partial
+        )
+        .unwrap();
     }
     out
 }
@@ -446,14 +470,15 @@ mod tests {
             INSERT INTO request_logs VALUES ('old',100,150,'responses','existing',12,NULL,4,6,2,'high','success',NULL);"
         ).unwrap();
         let old_reader = store::read_only(directory.path()).unwrap();
-        let old: (i64, String, Option<i64>) = old_reader
+        let old: (i64, String, Option<i64>, Option<String>) = old_reader
             .query_row(
-                "SELECT rowid, reasoning_effort, first_token_ms FROM request_logs WHERE rowid <= 1",
+                "SELECT rowid, reasoning_effort, first_token_ms, pricing_usage
+                 FROM request_logs WHERE rowid <= 1",
                 [],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
             )
             .unwrap();
-        assert_eq!(old, (1, "high".into(), None));
+        assert_eq!(old, (1, "high".into(), None, None));
         drop(old_reader);
         drop(store::connection(directory.path(), false).unwrap());
         assert_eq!(
@@ -495,7 +520,7 @@ mod tests {
         let version: i64 = db
             .pragma_query_value(None, "user_version", |r| r.get(0))
             .unwrap();
-        assert_eq!(version, 2);
+        assert_eq!(version, 3);
         let latencies: Vec<Option<i64>> = db
             .prepare("SELECT first_token_ms FROM request_logs ORDER BY rowid")
             .unwrap()

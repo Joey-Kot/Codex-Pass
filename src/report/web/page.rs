@@ -1,4 +1,6 @@
-use super::{Entry, OUTCOMES, OverviewSettings, Page, Search, performance, summary::Summary};
+use super::{
+    Entry, FilterOptions, OUTCOMES, OverviewSettings, Page, Search, performance, summary::Summary,
+};
 use crate::report::{Prices, cache_hit, format, price::PriceTotal, request_time};
 use percent_encoding::{NON_ALPHANUMERIC, utf8_percent_encode};
 use std::fmt::Write;
@@ -58,15 +60,15 @@ pub(super) fn header(view: &str) -> String {
     )
 }
 
-pub(super) enum FilterView<'a> {
+pub(super) enum FilterView {
     Logs,
-    Usage(&'a [String]),
+    Usage,
 }
 
-pub(super) fn form(html: &mut String, search: &Search, models: &[String], view: FilterView<'_>) {
+pub(super) fn form(html: &mut String, search: &Search, options: &FilterOptions, view: FilterView) {
     let (action, label, class) = match view {
         FilterView::Logs => ("/", "Request filters", "log-filters"),
-        FilterView::Usage(_) => ("/usage", "Usage filters", "usage-filters"),
+        FilterView::Usage => ("/usage", "Usage filters", "usage-filters"),
     };
     write!(
         html,
@@ -90,13 +92,48 @@ pub(super) fn form(html: &mut String, search: &Search, models: &[String], view: 
         ],
     );
     time_select(html, search);
+    match view {
+        FilterView::Logs => {
+            endpoint_select(html, search, &options.endpoints);
+            model_select(html, search, &options.models);
+        }
+        FilterView::Usage => {
+            model_select(html, search, &options.models);
+            endpoint_select(html, search, &options.endpoints);
+        }
+    }
+    html.push_str(
+        r#"<div class="field"><label class="sr-only" data-i18n for="outcome">Outcome</label>"#,
+    );
+    select_start(html, "outcome", "activity", "");
+    option(html, "", Some("Any outcome"), search.outcome.is_empty());
+    for (value, label) in OUTCOMES {
+        option(html, value, Some(label), value == search.outcome);
+    }
+    select_end(html);
+    html.push_str("</div>");
+    filter_actions(html, action);
+    html.push_str("</form>");
+}
+
+fn endpoint_select(html: &mut String, search: &Search, endpoints: &[String]) {
+    html.push_str(r#"<div class="field endpoint-field"><label class="sr-only" data-i18n for="endpoint">Endpoint</label>"#);
+    select_start(html, "endpoint", "endpoint", "");
+    named_options(
+        html,
+        "All endpoints",
+        endpoints,
+        std::slice::from_ref(&search.endpoint),
+        None,
+    );
+    select_end(html);
+    html.push_str("</div>");
+}
+
+fn model_select(html: &mut String, search: &Search, models: &[String]) {
     let model_count = models.len();
     let model_word = if model_count == 1 { "model" } else { "models" };
-    write!(
-        html,
-        r#"<div class="field model-field"><label class="sr-only" data-i18n for="model">Models</label>"#
-    )
-    .unwrap();
+    html.push_str(r#"<div class="field model-field"><label class="sr-only" data-i18n for="model">Models</label>"#);
     select_start(
         html,
         "model",
@@ -112,50 +149,6 @@ pub(super) fn form(html: &mut String, search: &Search, models: &[String], view: 
     );
     select_end(html);
     write!(html, r#"<small id="model-count">{model_count}<span class="sr-only" data-i18n> {model_word} in the request history</span></small></div>"#).unwrap();
-    if let FilterView::Usage(endpoints) = view {
-        html.push_str(r#"<div class="field"><label class="sr-only" data-i18n for="endpoint">Endpoint</label>"#);
-        select_start(html, "endpoint", "endpoint", "");
-        named_options(
-            html,
-            "All endpoints",
-            endpoints,
-            std::slice::from_ref(&search.endpoint),
-            None,
-        );
-        select_end(html);
-        html.push_str("</div>");
-    }
-    html.push_str(
-        r#"<div class="field"><label class="sr-only" data-i18n for="outcome">Outcome</label>"#,
-    );
-    select_start(html, "outcome", "activity", "");
-    option(html, "", Some("Any outcome"), search.outcome.is_empty());
-    for (value, label) in OUTCOMES {
-        option(html, value, Some(label), value == search.outcome);
-    }
-    select_end(html);
-    html.push_str("</div>");
-    filter_actions(html, action);
-    if matches!(view, FilterView::Logs) && !search.endpoint.is_empty() {
-        write!(
-            html,
-            r#"<input type="hidden" name="endpoint" value="{}">"#,
-            escape(&search.endpoint)
-        )
-        .unwrap();
-        let cleared = Search {
-            endpoint: String::new(),
-            page: 1,
-            snapshot: None,
-            snapshot_id: None,
-            as_of: None,
-            ..search.clone()
-        };
-        write!(html, r#"<div class="active-filter"><span data-i18n>Endpoint</span> <strong>{}</strong>
-            <a data-i18n-attrs="aria-label title" href="{}" aria-label="Clear endpoint filter" title="Clear endpoint filter">{}</a></div>"#,
-            escape(&search.endpoint), url("/", &cleared), icon("close")).unwrap();
-    }
-    html.push_str("</form>");
 }
 
 pub(super) fn time_form(html: &mut String, search: &Search, action: &str) {
@@ -600,7 +593,7 @@ pub(super) fn price_display(
         html.push_str(r#"<strong class="price-value">—</strong>"#);
     }
     write!(html, r#"<span class="price-currency">{currency}"#).unwrap();
-    if show_partial && total.missing > 0 {
+    if show_partial && total.is_partial() {
         html.push_str(r#" · <span data-i18n>Partial amount</span>"#);
     }
     html.push_str("</span>");
@@ -616,6 +609,13 @@ pub(super) fn price_display(
             r#"<small class="price-note">{}{}</small>"#,
             icon("info"),
             phrase(template, "n", &format::number(total.missing.into(), false))
+        )
+        .unwrap();
+    } else if !show_partial && total.is_partial() {
+        write!(
+            html,
+            r#"<small class="price-note">{}<span data-i18n>Partial amount</span></small>"#,
+            icon("info")
         )
         .unwrap();
     }
@@ -655,7 +655,7 @@ pub(super) fn results(
       <header class="log-toolbar">"#,
     );
     request_badge(html, page.summary.usage.requests as i128);
-    form(html, search, &page.models, FilterView::Logs);
+    form(html, search, &page.filters, FilterView::Logs);
     write!(html, r#"<div class="table-tools"><a data-i18n-attrs="aria-label title" class="icon-button export" href="{}" download="request-logs.csv" title="Export matching requests as CSV" aria-label="Export matching requests as CSV">{}</a>
       <button data-i18n-attrs="aria-label title" class="icon-button copy-markdown" type="button" data-markdown-url="{}" title="Copy as Markdown" aria-label="Copy as Markdown" hidden>{}</button>
       </div></header>

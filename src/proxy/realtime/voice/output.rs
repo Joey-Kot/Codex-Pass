@@ -2,14 +2,22 @@ use axum::{body::Bytes, extract::ws::Message};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use futures_util::Sink;
 use serde_json::{Value, json};
-use std::{collections::VecDeque, future::pending, time::Duration};
+use std::{
+    collections::{HashMap, VecDeque},
+    future::pending,
+    time::Duration,
+};
 use tokio::{
     sync::mpsc,
     time::{Instant, sleep_until},
 };
 
 use super::super::{Audit, Fault, id, write_event};
-use super::peer::{Event, REORDER_DELAY, fault};
+use super::{
+    codec::{Format, G711Output, OUTPUT_FORMAT},
+    input::Queue,
+    peer::{Event, REORDER_DELAY, fault},
+};
 
 // Media and data-channel packets can arrive out of order.
 const DRAIN: Duration = Duration::from_millis(60).saturating_add(REORDER_DELAY);
@@ -19,6 +27,7 @@ const EARLY_WINDOW: Duration = Duration::from_millis(160);
 pub(super) async fn forward<S>(
     mut socket: S,
     events: &mut mpsc::Receiver<Event>,
+    input: &Queue,
     audit: &mut Audit,
 ) -> Result<(), Fault>
 where
@@ -33,9 +42,11 @@ where
                     return Err(fault("upstream Realtime event stream closed"));
                 };
                 match event {
-                    Event::Control(event) => {
+                    Event::Control(mut event) => {
+                        input.observe(&mut event);
                         playback.control(&mut socket, event, audit).await?;
                     }
+                    Event::ClientError(event) => write_event(&mut socket, event).await?,
                     Event::Audio(packet) if !packet.is_empty() => {
                         playback.packet(&mut socket, packet).await?;
                     }
@@ -58,6 +69,8 @@ where
 #[derive(Default)]
 struct Playback {
     audio: Option<AudioOutput>,
+    session_format: Format,
+    response_formats: HashMap<String, Format>,
     playing: Option<String>,
     early: VecDeque<(Instant, Bytes)>,
     discard_early_until: Option<Instant>,
@@ -69,7 +82,7 @@ impl Playback {
         socket: &mut S,
         packet: Bytes,
     ) -> Result<(), Fault> {
-        if let Some(output) = &self.audio {
+        if let Some(output) = &mut self.audio {
             if output.playing {
                 return write_event(socket, output.delta(&packet)).await;
             }
@@ -105,7 +118,7 @@ impl Playback {
 
     async fn flush_early<S: Sink<Message> + Unpin>(&mut self, socket: &mut S) -> Result<(), Fault> {
         self.expire_early();
-        if let Some(output) = &self.audio
+        if let Some(output) = &mut self.audio
             && output.playing
         {
             while let Some((_, packet)) = self.early.pop_front() {
@@ -126,6 +139,24 @@ impl Playback {
         // The usage has arrived even if the client closes before the audio drains.
         record_usage(&event, audit);
         match kind {
+            "session.created" | "session.updated" => {
+                if let Some(format) = output_format(&event["session"]) {
+                    self.session_format = format;
+                }
+            }
+            "response.created" => {
+                if let Some(id) = response_id {
+                    self.response_formats.insert(
+                        id.to_owned(),
+                        output_format(&event["response"]).unwrap_or(self.session_format),
+                    );
+                }
+            }
+            "response.done" => {
+                if let Some(id) = response_id {
+                    self.response_formats.remove(id);
+                }
+            }
             "output_audio_buffer.started" => {
                 self.playing = response_id.map(str::to_owned);
                 self.discard_early_until = None;
@@ -168,7 +199,10 @@ impl Playback {
             ))
             || (kind == "response.output_audio_transcript.delta" && self.audio.is_none())
         {
-            if let Some(item) = AudioOutput::new(&event, self.playing.as_deref()) {
+            let format = response_id
+                .and_then(|id| self.response_formats.get(id).copied())
+                .unwrap_or(self.session_format);
+            if let Some(item) = AudioOutput::new(&event, self.playing.as_deref(), format) {
                 let previous = self.audio.replace(item);
                 if previous.is_some() {
                     self.early.clear();
@@ -237,31 +271,44 @@ fn response_id(event: &Value) -> Option<&str> {
         .or_else(|| event["response"]["id"].as_str())
 }
 
+fn output_format(settings: &Value) -> Option<Format> {
+    settings.pointer(OUTPUT_FORMAT).and_then(Format::parse)
+}
+
 struct AudioOutput {
     response_id: String,
     item_id: String,
     output_index: u64,
     content_index: u64,
+    g711: Option<G711Output>,
     playing: bool,
     drain: Option<Instant>,
     terminal: Vec<Value>,
 }
 
 impl AudioOutput {
-    fn new(event: &Value, playing: Option<&str>) -> Option<Self> {
+    fn new(event: &Value, playing: Option<&str>, format: Format) -> Option<Self> {
         let response_id = response_id(event)?;
         Some(Self {
             response_id: response_id.to_owned(),
             item_id: event["item_id"].as_str()?.to_owned(),
             output_index: event["output_index"].as_u64().unwrap_or_default(),
             content_index: event["content_index"].as_u64().unwrap_or_default(),
+            g711: match format {
+                Format::Pcm16 => None,
+                Format::G711(law) => Some(G711Output::new(law)),
+            },
             playing: playing == Some(response_id),
             drain: None,
             terminal: Vec::new(),
         })
     }
 
-    fn delta(&self, packet: &[u8]) -> Value {
+    fn delta(&mut self, packet: &[u8]) -> Value {
+        let delta = match &mut self.g711 {
+            Some(g711) => STANDARD.encode(g711.encode(packet)),
+            None => STANDARD.encode(packet),
+        };
         json!({
             "type":"response.output_audio.delta",
             "event_id":id("event"),
@@ -269,7 +316,7 @@ impl AudioOutput {
             "item_id":self.item_id,
             "output_index":self.output_index,
             "content_index":self.content_index,
-            "delta":STANDARD.encode(packet)
+            "delta":delta
         })
     }
 }
@@ -318,8 +365,9 @@ mod tests {
             ready(Ok::<_, Infallible>(written))
         });
         let mut audit = Audit::begin(None, None, "realtime").await.unwrap();
+        let input = Queue::default();
         tokio::select! {
-            _ = forward(socket, &mut receive, &mut audit) => panic!("relay ended unexpectedly"),
+            _ = forward(socket, &mut receive, &input, &mut audit) => panic!("relay ended unexpectedly"),
             _ = tokio::time::sleep(DRAIN + Duration::from_millis(1)) => {}
         }
 
@@ -356,7 +404,9 @@ mod tests {
         for event in [
             json!({"type":"response.done", "response": {
                 "id":"resp_1", "status":"completed",
-                "usage":{"input_tokens":7, "output_tokens":4, "input_tokens_details":{"cached_tokens":2}}
+                "usage":{"input_tokens":7, "output_tokens":4,
+                    "input_tokens_details":{"text_tokens":7,"cached_tokens":2},
+                    "output_tokens_details":{"audio_tokens":4}}
             }}),
             json!({"type":"response.content_part.added", "response_id":"resp_2", "item_id":"item_2", "part":{"type":"audio"}}),
             json!({"type":"response.done", "response": {
@@ -385,5 +435,17 @@ mod tests {
             recorded,
             ("served-model".into(), 18_i64, 13_i64, 2_i64, None, 0_i64)
         );
+        let saved: String = db
+            .query_row(
+                "SELECT pricing_usage FROM request_logs WHERE endpoint = 'realtime'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        let usage: Value = serde_json::from_str(&saved).unwrap();
+        assert_eq!(usage["partial"], true);
+        assert_eq!(usage["tokens"]["input"]["text"], 7);
+        assert_eq!(usage["tokens"]["cached"]["text"], 2);
+        assert_eq!(usage["tokens"]["output"]["audio"], 4);
     }
 }

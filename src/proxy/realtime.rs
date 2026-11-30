@@ -320,7 +320,7 @@ async fn bridge(
                         }
                     }
                     Command::Append { audio } => {
-                        let Some(audio) = decode_audio(&audio) else {
+                        let Some(audio) = decode_audio(&audio).filter(|audio| audio.len().is_multiple_of(2)) else {
                             invalid(socket, event_id, "invalid_audio", "audio must be nonempty Base64-encoded PCM16").await?;
                             continue;
                         };
@@ -367,10 +367,12 @@ async fn bridge(
                         "item_id":current.item_id, "content_index":0, "delta":delta
                     })).await?,
                     Ok(Update::Completed(transcript)) if current.committed => {
+                        let seconds = current.audio_bytes as f64 / (2.0 * f64::from(SAMPLE_RATE));
+                        audit.transcribed(&session.model, Duration::from_secs_f64(seconds));
                         emit(socket, json!({
                             "type":"conversation.item.input_audio_transcription.completed",
                             "item_id":current.item_id, "content_index":0, "transcript":transcript,
-                            "usage":{"type":"duration", "seconds":current.audio_bytes as f64 / (2.0 * f64::from(SAMPLE_RATE))}
+                            "usage":{"type":"duration", "seconds":seconds}
                         })).await?;
                         audit.success();
                         turn = None;
@@ -408,7 +410,7 @@ fn decode_audio(encoded: &str) -> Option<Vec<u8>> {
         .decode(encoded)
         .or_else(|_| STANDARD_NO_PAD.decode(encoded))
         .ok()?;
-    (!audio.is_empty() && audio.len().is_multiple_of(2)).then_some(audio)
+    (!audio.is_empty()).then_some(audio)
 }
 
 fn id(prefix: &str) -> String {

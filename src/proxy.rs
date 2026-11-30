@@ -1,5 +1,6 @@
 //! Routing and forwarding for the compatibility and native Codex APIs.
 mod audit;
+mod images;
 mod inspection;
 mod realtime;
 mod realtime_call;
@@ -95,6 +96,7 @@ enum Endpoint {
     Transcription,
     Realtime,
     RealtimeCall,
+    Image(images::Operation),
     Tool(&'static str),
 }
 impl Endpoint {
@@ -114,9 +116,7 @@ impl Endpoint {
             "realtime" if !native => Self::Realtime,
             "realtime/calls" if !native => Self::RealtimeCall,
             "alpha/search" => Self::Tool("alpha/search"),
-            "images/generations" => Self::Tool("images/generations"),
-            "images/edits" => Self::Tool("images/edits"),
-            _ => return None,
+            _ => Self::Image(images::Operation::from_path(path)?),
         };
         Some((value, native))
     }
@@ -133,6 +133,7 @@ impl Endpoint {
             Self::Transcription => "audio/transcriptions",
             Self::Realtime => "realtime",
             Self::RealtimeCall => "realtime/calls",
+            Self::Image(operation) => operation.path(),
             Self::Tool(path) => path,
             _ => "responses",
         }
@@ -307,6 +308,7 @@ impl Fault {
 enum Mode {
     Models,
     Json,
+    ImageStream(images::StreamRequest),
     Native,
     Stream,
     Aggregate,
@@ -346,6 +348,7 @@ async fn prepare(
         _ => {}
     }
     let (parts, body) = request.into_parts();
+    let tool = matches!(route, Endpoint::Tool(_) | Endpoint::Image(_));
     let raw_query = parts.uri.query().unwrap_or_default();
     let mut url = format!(
         "{}/{}",
@@ -354,7 +357,7 @@ async fn prepare(
     );
     let query = if route == Endpoint::Models {
         models_query(raw_query)
-    } else if native || matches!(route, Endpoint::Tool(_)) {
+    } else if native || tool {
         raw_query.to_owned()
     } else {
         String::new()
@@ -382,22 +385,36 @@ async fn prepare(
             debug_body: None,
         });
     }
-    let tool = matches!(route, Endpoint::Tool(_));
+    let content_type = header_text(&parts.headers, "content-type");
+    let media_type = content_type.parse::<mime::Mime>().ok();
+    let image_edit = !native && route == Endpoint::Image(images::Operation::Edit);
+    let multipart_edit = image_edit
+        && media_type
+            .as_ref()
+            .is_some_and(|mime| mime.essence_str() == "multipart/form-data");
     if tool
-        && !header_text(&parts.headers, "content-type").is_empty()
-        && !header_text(&parts.headers, "content-type")
-            .parse::<mime::Mime>()
-            .is_ok_and(|m| m.essence_str() == "application/json")
+        && !content_type.is_empty()
+        && !multipart_edit
+        && !media_type.is_some_and(|mime| mime.essence_str() == "application/json")
     {
         return Err(Fault::new(
             StatusCode::UNSUPPORTED_MEDIA_TYPE,
             "unsupported_content_type",
-            "Codex tools require application/json request bodies",
+            if image_edit {
+                "image edits require application/json or multipart/form-data"
+            } else {
+                "Codex tools require application/json request bodies"
+            },
         ));
     }
     let limit = server.config.max_body;
-    let body = read_body(body, limit).await?;
-    let inspect = if native || tool {
+    let body = if multipart_edit {
+        headers.remove(header::CONTENT_ENCODING);
+        images::edit_form(Request::from_parts(parts.clone(), body), limit).await?
+    } else {
+        read_body(body, limit).await?
+    };
+    let inspect = if (native || tool) && !multipart_edit {
         decode_body(
             &body,
             header_text(&parts.headers, "content-encoding"),
@@ -408,7 +425,10 @@ async fn prepare(
     };
     // Decoding here supplies request metadata even if subsequent protocol validation fails.
     let obj = if native || tool {
-        Value::Object(inspection::inspect(&inspect).map_err(Fault::bad_request)?)
+        Value::Object(
+            inspection::inspect(&inspect, !native && matches!(route, Endpoint::Image(_)))
+                .map_err(Fault::bad_request)?,
+        )
     } else {
         serde_json::from_slice::<Value>(&inspect)
             .map_err(|e| Fault::bad_request(format!("invalid request JSON: {e}")))?
@@ -424,18 +444,27 @@ async fn prepare(
         .as_ref()
         .filter(|_| !native && !tool)
         .map(|_| obj.clone());
-    let Value::Object(obj) = obj else {
+    let Value::Object(mut obj) = obj else {
         unreachable!()
     };
     let (upstream, mode, cache, stream) = if tool {
+        let mode = match route {
+            Endpoint::Image(operation)
+                if !native && obj.get("stream").and_then(Value::as_bool) == Some(true) =>
+            {
+                Mode::ImageStream(images::StreamRequest::new(operation, &mut obj))
+            }
+            _ => Mode::Json,
+        };
+        let stream = matches!(mode, Mode::ImageStream(_));
         (
             body.clone(),
-            Mode::Json,
+            mode,
             obj.get("prompt_cache_key")
                 .and_then(Value::as_str)
                 .unwrap_or_default()
                 .to_owned(),
-            false,
+            stream,
         )
     } else if native {
         let (stream, key) = protocol::inspect_responses(&obj).map_err(Fault::bad_request)?;
@@ -472,14 +501,12 @@ async fn prepare(
             HeaderValue::from_static("identity"),
         );
     }
-    headers.insert(
-        header::ACCEPT,
-        HeaderValue::from_static(if tool {
-            "application/json"
-        } else {
-            "text/event-stream"
-        }),
-    );
+    let accept = match mode {
+        Mode::Json => "application/json",
+        Mode::ImageStream(_) => "text/event-stream, application/json;q=0.9",
+        _ => "text/event-stream",
+    };
+    headers.insert(header::ACCEPT, HeaderValue::from_static(accept));
     audit.log("CLIENT_REQUEST", || {
         json!({
             "method":"POST", "url":parts.uri.to_string(), "headers":debug::headers(&parts.headers),

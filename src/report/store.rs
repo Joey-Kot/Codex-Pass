@@ -11,7 +11,7 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc, oneshot};
 
 const FILENAME: &str = "codex-pass.sqlite";
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
-const SCHEMA_VERSION: i64 = 2;
+const SCHEMA_VERSION: i64 = 3;
 const SCHEMA_V1: &str = "
     CREATE TABLE IF NOT EXISTS request_logs (
         request_id TEXT PRIMARY KEY,
@@ -88,7 +88,7 @@ pub(super) fn connection(directory: &Path, create: bool) -> Result<Connection> {
     db.pragma_update(None, "journal_mode", "WAL")?;
     db.pragma_update(None, "synchronous", "FULL")?;
     let version = schema_version(&db)?;
-    // CLI reports can read an existing v1 log without upgrading it.
+    // CLI reports can read existing logs without upgrading them.
     if version == 0 || (create && version < SCHEMA_VERSION) {
         // Another proxy can upgrade the same log between our initial read and this write lock.
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -100,9 +100,21 @@ pub(super) fn connection(directory: &Path, create: bool) -> Result<Connection> {
         if version < 2 {
             tx.execute_batch("ALTER TABLE request_logs ADD COLUMN first_token_ms INTEGER CHECK (first_token_ms >= 0)")
                 .context("add first-token latency to request log")?;
-            tx.pragma_update(None, "user_version", 2)?;
+        }
+        if version < 3 {
+            tx.execute_batch("ALTER TABLE request_logs ADD COLUMN pricing_usage TEXT")
+                .context("add pricing measurements to request log")?;
+            tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
         }
         tx.commit()?;
+    } else if !create {
+        expose_legacy_columns(&db, version)?;
+    }
+    if create {
+        db.execute_batch(
+            "CREATE INDEX IF NOT EXISTS request_logs_endpoint_idx ON request_logs(endpoint)",
+        )
+        .context("index request log endpoints")?;
     }
     Ok(db)
 }
@@ -122,15 +134,22 @@ pub(super) fn read_only(directory: &Path) -> Result<Connection> {
             .context("open log database for reading")?;
     db.busy_timeout(BUSY_TIMEOUT)?;
     let version: i64 = db.pragma_query_value(None, "user_version", |r| r.get(0))?;
-    if version == 1 {
-        // A dashboard reader can open an archived v1 log without modifying it.
-        // Log pagination and exports use the original rowids to pin their snapshot.
-        db.execute_batch(
-            "CREATE TEMP VIEW request_logs AS
-             SELECT rowid AS rowid, *, NULL AS first_token_ms FROM main.request_logs",
-        )?;
-    }
+    expose_legacy_columns(&db, version)?;
     Ok(db)
+}
+
+fn expose_legacy_columns(db: &Connection, version: i64) -> Result<()> {
+    // Preserve rowid for log pagination and exports.
+    let fields = match version {
+        1 => ", NULL AS first_token_ms, NULL AS pricing_usage",
+        2 => ", NULL AS pricing_usage",
+        _ => return Ok(()),
+    };
+    db.execute_batch(&format!(
+        "CREATE TEMP VIEW request_logs AS
+         SELECT rowid AS rowid, *{fields} FROM main.request_logs"
+    ))?;
+    Ok(())
 }
 
 #[derive(Default, Clone)]
@@ -145,6 +164,7 @@ pub struct Completion {
     pub output_tokens: Option<i64>,
     pub reasoning_tokens: Option<i64>,
     pub first_token_ms: Option<i64>,
+    pub pricing_usage: Option<String>,
 }
 
 const QUEUE_CAPACITY: usize = 256;
@@ -217,10 +237,10 @@ impl Operation {
                     c.outcome
                 );
                 let n = db.execute("UPDATE request_logs SET finished_at_ms=?,model=COALESCE(?,model),reasoning_effort=COALESCE(?,reasoning_effort),
-                        input_tokens=?,cache_write_tokens=?,cache_read_tokens=?,output_tokens=?,reasoning_tokens=?,first_token_ms=COALESCE(first_token_ms,?),outcome=?,error_kind=?
+                        input_tokens=?,cache_write_tokens=?,cache_read_tokens=?,output_tokens=?,reasoning_tokens=?,first_token_ms=COALESCE(first_token_ms,?),outcome=?,error_kind=?,pricing_usage=?
                         WHERE request_id=? AND outcome='in_progress'", params![finished_ms, optional(&c.model), optional(&c.reasoning_effort),
                         c.input_tokens, c.cache_write_tokens, c.cache_read_tokens, c.output_tokens, c.reasoning_tokens, c.first_token_ms, c.outcome,
-                        optional(&c.error_kind), id]).context("finish request log")?;
+                        optional(&c.error_kind), c.pricing_usage, id]).context("finish request log")?;
                 ensure!(
                     n == 1,
                     "finish request log: no in-progress record for {id:?}"
@@ -460,6 +480,44 @@ mod tests {
     use tokio::time::{Duration, timeout};
 
     #[test]
+    fn existing_writer_database_gets_a_covering_endpoint_index() {
+        let directory = tempdir().unwrap();
+        let db = connection(directory.path(), true).unwrap();
+        db.execute_batch("DROP INDEX IF EXISTS request_logs_endpoint_idx")
+            .unwrap();
+        drop(db);
+        let reader = connection(directory.path(), false).unwrap();
+        let indexed: bool = reader
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name='request_logs_endpoint_idx')",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert!(!indexed);
+
+        let writer = connection(directory.path(), true).unwrap();
+        let plan: Vec<String> = writer
+            .prepare(
+                "EXPLAIN QUERY PLAN SELECT DISTINCT endpoint FROM request_logs ORDER BY endpoint",
+            )
+            .unwrap()
+            .query_map([], |row| row.get(3))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        assert!(
+            plan.iter()
+                .any(|step| step.contains("COVERING INDEX request_logs_endpoint_idx")),
+            "{plan:?}"
+        );
+        assert!(
+            !plan.iter().any(|step| step.contains("TEMP B-TREE")),
+            "{plan:?}"
+        );
+    }
+
+    #[test]
     fn concurrent_writers_upgrade_v1_once() {
         let directory = tempdir().unwrap();
         let original = Connection::open(directory.path().join(FILENAME)).unwrap();
@@ -475,7 +533,7 @@ mod tests {
                 });
             }
         });
-        assert_eq!(schema_version(&original).unwrap(), 2);
+        assert_eq!(schema_version(&original).unwrap(), SCHEMA_VERSION);
         let columns: usize = original.query_row(
             "SELECT COUNT(*) FROM pragma_table_info('request_logs') WHERE name='first_token_ms'",
             [], |r| r.get(0),

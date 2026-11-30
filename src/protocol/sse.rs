@@ -40,28 +40,27 @@ impl Event {
             kind: Option<String>,
             #[serde(borrow)]
             delta: Option<&'a RawValue>,
+            #[serde(borrow)]
+            b64_json: Option<&'a RawValue>,
         }
         let Ok(delta) = serde_json::from_slice::<Delta>(&self.data) else {
             return false;
         };
-        let kind = delta
-            .kind
-            .as_deref()
-            .filter(|s| !s.is_empty())
-            .unwrap_or(&self.event);
-        matches!(
-            kind,
+        let content = match self.kind(delta.kind.as_deref()) {
+            "image_generation.partial_image" | "image_edit.partial_image" => delta.b64_json,
             "response.output_text.delta"
-                | "response.refusal.delta"
-                | "response.reasoning_text.delta"
-                | "response.reasoning_summary_text.delta"
-                | "response.function_call_arguments.delta"
-                | "response.custom_tool_call_input.delta"
-                | "response.mcp_call_arguments.delta"
-                | "response.code_interpreter_call_code.delta"
-                | "response.apply_patch_call_operation_diff.delta"
-                | "response.output_audio_transcript.delta"
-        ) && delta.delta.is_some_and(|value| {
+            | "response.refusal.delta"
+            | "response.reasoning_text.delta"
+            | "response.reasoning_summary_text.delta"
+            | "response.function_call_arguments.delta"
+            | "response.custom_tool_call_input.delta"
+            | "response.mcp_call_arguments.delta"
+            | "response.code_interpreter_call_code.delta"
+            | "response.apply_patch_call_operation_diff.delta"
+            | "response.output_audio_transcript.delta" => delta.delta,
+            _ => None,
+        };
+        content.is_some_and(|value| {
             // The raw JSON string can contain escaped text (even just whitespace).
             let raw = value.get().as_bytes();
             raw.starts_with(b"\"") && raw.len() > 2
@@ -72,11 +71,7 @@ impl Event {
     /// a transparent stream or prevent tracing later terminal events.
     pub fn terminal(&self) -> Option<(String, Value)> {
         let envelope: Envelope = serde_json::from_slice(&self.data).ok()?;
-        let kind = envelope
-            .kind
-            .as_deref()
-            .filter(|s| !s.is_empty())
-            .unwrap_or(&self.event);
+        let kind = self.kind(envelope.kind.as_deref());
         if !matches!(
             kind,
             "response.completed" | "response.failed" | "response.incomplete" | "error"
@@ -87,6 +82,23 @@ impl Event {
             kind.to_owned(),
             serde_json::from_str(envelope.response?.get()).ok()?,
         ))
+    }
+
+    pub(crate) fn image_terminal(&self, completed: &str) -> Option<(String, Value)> {
+        let envelope: Envelope = serde_json::from_slice(&self.data).ok()?;
+        let kind = self.kind(envelope.kind.as_deref());
+        if kind != completed && kind != "error" {
+            return None;
+        }
+        let payload: Value = serde_json::from_slice(&self.data).ok()?;
+        if kind == completed && payload["b64_json"].as_str().is_none_or(str::is_empty) {
+            return None;
+        }
+        Some((kind.to_owned(), payload))
+    }
+
+    fn kind<'a>(&'a self, kind: Option<&'a str>) -> &'a str {
+        kind.filter(|s| !s.is_empty()).unwrap_or(&self.event)
     }
 }
 

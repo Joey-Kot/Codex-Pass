@@ -61,7 +61,7 @@ impl Snapshots {
         // change, so keep their old values, including rows that miss the filters.
         let bounds = Bounds::new(criteria, rowid);
         let mut statement = db.prepare(&format!(
-            "SELECT rowid, {ENTRY_COLUMNS} FROM request_logs
+            "SELECT rowid, {ENTRY_COLUMNS}, pricing_usage FROM request_logs
              WHERE outcome='in_progress' AND rowid<=?1 AND started_at_ms BETWEEN ?2 AND ?3"
         ))?;
         let columns = statement.column_count();
@@ -119,13 +119,13 @@ impl Snapshots {
         // still be read from the original database, even for very large histories.
         db.execute_batch(&format!(
             "CREATE TEMP TABLE frozen_log_rows AS
-                SELECT rowid AS rowid, {ENTRY_COLUMNS} FROM request_logs LIMIT 0;
+                SELECT rowid AS rowid, {ENTRY_COLUMNS}, pricing_usage FROM request_logs LIMIT 0;
              CREATE UNIQUE INDEX frozen_log_rows_by_rowid ON frozen_log_rows(rowid);
              CREATE TEMP VIEW frozen_request_logs AS
-                SELECT rowid AS rowid, {ENTRY_COLUMNS} FROM request_logs
+                SELECT rowid AS rowid, {ENTRY_COLUMNS}, pricing_usage FROM request_logs
                 WHERE rowid NOT IN (SELECT rowid FROM frozen_log_rows)
                 UNION ALL
-                SELECT rowid, {ENTRY_COLUMNS} FROM frozen_log_rows;"
+                SELECT rowid, {ENTRY_COLUMNS}, pricing_usage FROM frozen_log_rows;"
         ))?;
         let marks = vec!["?"; rows[0].len()].join(",");
         let mut insert = db.prepare(&format!("INSERT INTO frozen_log_rows VALUES ({marks})"))?;

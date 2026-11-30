@@ -572,7 +572,7 @@ impl Entry {
 struct Page {
     entries: Vec<Entry>,
     summary: summary::Summary,
-    models: Vec<String>,
+    filters: FilterOptions,
     page: usize,
     pages: usize,
     snapshot: i64,
@@ -589,13 +589,24 @@ fn snapshot_rowid(db: &rusqlite::Connection, requested: Option<i64>) -> Result<i
     Ok(requested.unwrap_or(latest).min(latest))
 }
 
-fn available_models(db: &rusqlite::Connection) -> Result<Vec<String>> {
-    Ok(db
-        .prepare(
-            "SELECT DISTINCT COALESCE(model,'(unknown)') AS name FROM request_logs ORDER BY name",
-        )?
-        .query_map([], |row| row.get(0))?
-        .collect::<rusqlite::Result<Vec<_>>>()?)
+#[derive(Default)]
+struct FilterOptions {
+    models: Vec<String>,
+    endpoints: Vec<String>,
+}
+
+impl FilterOptions {
+    fn read(db: &rusqlite::Connection) -> Result<Self> {
+        let models = db
+            .prepare("SELECT DISTINCT COALESCE(model,'(unknown)') AS name FROM request_logs ORDER BY name")?
+            .query_map([], |row| row.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        let endpoints = db
+            .prepare("SELECT DISTINCT endpoint FROM request_logs ORDER BY endpoint")?
+            .query_map([], |row| row.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        Ok(Self { models, endpoints })
+    }
 }
 
 fn read_page(
@@ -612,7 +623,7 @@ fn read_page(
         Some(id) => Some(id),
         None => snapshots.capture(&tx, &criteria, snapshot)?,
     };
-    let models = available_models(&tx)?;
+    let filters = FilterOptions::read(&tx)?;
     let summary = summary::Summary::read(&tx, &criteria, prices)?;
     let pages = summary.usage.requests.div_ceil(search.per_page).max(1);
     let page = search.page.min(pages);
@@ -630,7 +641,7 @@ fn read_page(
     Ok(Page {
         entries,
         summary,
-        models,
+        filters,
         page,
         pages,
         snapshot,
@@ -653,7 +664,12 @@ async fn index(
     let criteria = match search.criteria() {
         Ok(criteria) => criteria,
         Err(error) => {
-            page::form(&mut html, &search, &[], page::FilterView::Logs);
+            page::form(
+                &mut html,
+                &search,
+                &FilterOptions::default(),
+                page::FilterView::Logs,
+            );
             page::error(&mut html, &format!("{error:#}"));
             return finish(StatusCode::BAD_REQUEST, html);
         }

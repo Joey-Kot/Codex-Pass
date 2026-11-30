@@ -1,8 +1,10 @@
 //! Realtime audio and control events transported through a Codex WebRTC call.
 
+mod codec;
 mod input;
 mod output;
 mod peer;
+mod replies;
 
 use axum::extract::ws::WebSocket;
 use futures_util::StreamExt;
@@ -22,8 +24,8 @@ pub(super) async fn bridge(
     let queue = input::Queue::default();
     let result = tokio::select! {
         _ = input::read(source, &queue, &peer.event_sender) => Ok(()),
-        result = input::send(&queue, &peer.channel, &peer.track) => result,
-        result = output::forward(sink, &mut peer.events, audit) => result,
+        result = input::send(&queue, &peer.channel, &peer.track, &peer.event_sender, server.config.timeout) => result,
+        result = output::forward(sink, &mut peer.events, &queue, audit) => result,
         _ = peer.closed.wait_for(|closed| *closed) => Err(fault("upstream WebRTC connection closed")),
     };
     // Preserve usage already received on the data channel if the socket
