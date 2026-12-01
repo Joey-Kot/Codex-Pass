@@ -23,12 +23,12 @@ Both base URLs can run in the same proxy. Codex-Pass uses its configured auth fi
 
 | Base URL | Use it with | Access |
 | --- | --- | --- |
-| `http://127.0.0.1:8317/v1` | OpenAI-compatible clients and Codex custom providers | Send one of the local Bearer keys configured with `--key` or `CODEXPASS_KEY`. |
-| `http://127.0.0.1:8317/codex` | Codex with its built-in OpenAI provider and ChatGPT login | Enable direct client access with `--codex`. |
+| `http://127.0.0.1:7777/v1` | OpenAI-compatible clients and Codex custom providers | Send one of the local Bearer keys configured with `--key` or `CODEXPASS_KEY`. |
+| `http://127.0.0.1:7777/codex` | Codex with its built-in OpenAI provider and ChatGPT login | Enable direct client access with `--codex`. |
 
 #### OpenAI-compatible clients (`/v1`)
 
-Set your client's base URL to `http://127.0.0.1:8317/v1` and its API key to one of the proxy's configured keys.
+Set your client's base URL to `http://127.0.0.1:7777/v1` and its API key to one of the proxy's configured keys.
 
 | Method and path | Purpose |
 | --- | --- |
@@ -37,12 +37,12 @@ Set your client's base URL to `http://127.0.0.1:8317/v1` and its API key to one 
 | `GET /v1/models` | Fetch the upstream Codex model catalog, including model instructions and capabilities. The JSON uses the Codex catalog schema. |
 
 ```bash
-curl http://127.0.0.1:8317/v1/responses \
+curl http://127.0.0.1:7777/v1/responses \
   -H 'Authorization: Bearer sk-local-secret' \
   -H 'Content-Type: application/json' \
   --data '{"model":"gpt-6-luna","input":"Hello"}'
 
-curl http://127.0.0.1:8317/v1/chat/completions \
+curl http://127.0.0.1:7777/v1/chat/completions \
   -H 'Authorization: Bearer sk-local-secret' \
   -H 'Content-Type: application/json' \
   --data '{"model":"gpt-6-luna","messages":[{"role":"user","content":"Hello"}]}'
@@ -60,10 +60,10 @@ api_key_model_discovery = true
 
 [model_providers.codex_pass]
 name = "Codex Pass"
-base_url = "http://127.0.0.1:8317/v1"
+base_url = "http://127.0.0.1:7777/v1"
 wire_api = "responses"
 env_key = "CODEX_PASS_KEY"
-model_catalog_url = "http://127.0.0.1:8317/v1/models"
+model_catalog_url = "http://127.0.0.1:7777/v1/models"
 supports_standalone_web_search = true
 ```
 
@@ -73,7 +73,7 @@ Start the proxy with `--codex` and keep the Codex client signed in with ChatGPT.
 
 ```toml
 model_provider = "openai"
-openai_base_url = "http://127.0.0.1:8317/codex"
+openai_base_url = "http://127.0.0.1:7777/codex"
 ```
 
 | Method and path | Purpose |
@@ -90,7 +90,7 @@ For either Codex setup, remove any active `model_catalog_json` override and rest
 Use `POST /v1/alpha/search` or `POST /codex/alpha/search` to fetch web search results as a standalone tool call. Send search queries in `commands.search_query`. For automatic calls from Codex, the client and selected model must support standalone search, and the configured search mode must allow it. The custom provider above advertises `supports_standalone_web_search = true`. [Codex search request schema](https://github.com/openai/codex/blob/rust-v0.166.0/codex-rs/codex-api/src/search.rs)
 
 ```bash
-curl http://127.0.0.1:8317/v1/alpha/search \
+curl http://127.0.0.1:7777/v1/alpha/search \
   -H 'Authorization: Bearer sk-local-secret' \
   -H 'Content-Type: application/json' \
   --data-binary @- <<'JSON'
@@ -110,7 +110,7 @@ Web Search follows the authentication rules for its route prefix. The proxy forw
 Use an unauthenticated `GET /healthz` for a local liveness probe. The proxy returns HTTP 200 with `{"status":"ok"}` when its HTTP listener is responding.
 
 ```bash
-curl --fail --silent --show-error http://127.0.0.1:8317/healthz
+curl --fail --silent --show-error http://127.0.0.1:7777/healthz
 ```
 
 ### Audio and image APIs
@@ -131,7 +131,7 @@ All six features use the ChatGPT credentials configured in the proxy. The exampl
 Upload a recording as multipart form data with `file` and `model`. ChatGPT selects the transcription model. Optional `language`, `prompt`, and `temperature` fields are forwarded upstream.
 
 ```bash
-curl --fail-with-body http://127.0.0.1:8317/v1/audio/transcriptions \
+curl --fail-with-body http://127.0.0.1:7777/v1/audio/transcriptions \
   -H 'Authorization: Bearer sk-local-secret' \
   -F 'file=@clip.wav' \
   -F 'model=gpt-transcribe'
@@ -163,7 +163,7 @@ from websockets.asyncio.client import connect
 
 
 async def main():
-    url = "ws://127.0.0.1:8317/v1/realtime?intent=transcription"
+    url = "ws://127.0.0.1:7777/v1/realtime?intent=transcription"
     headers = {"Authorization": "Bearer sk-local-secret"}
     async with connect(url, additional_headers=headers) as ws:
         await ws.send(json.dumps({
@@ -217,7 +217,7 @@ from time import sleep
 from websockets.sync.client import connect
 
 
-url = "ws://127.0.0.1:8317/v1/realtime?model=gpt-realtime-1.5"
+url = "ws://127.0.0.1:7777/v1/realtime?model=gpt-realtime-1.5"
 headers = {"Authorization": "Bearer sk-local-secret"}
 with connect(url, additional_headers=headers) as ws:
     def send(kind, **fields):
@@ -275,7 +275,7 @@ curl --fail-with-body -D - -o answer.sdp \
   -H 'Authorization: Bearer sk-local-secret' \
   -F 'sdp=<offer.sdp;type=application/sdp' \
   -F 'session={"type":"realtime","model":"gpt-realtime-1.5"};type=application/json' \
-  http://127.0.0.1:8317/v1/realtime/calls
+  http://127.0.0.1:7777/v1/realtime/calls
 ```
 
 You can also submit the offer as `application/sdp`. The default model is `gpt-realtime-1.5`. Codex-Pass creates the call at `/backend-api/codex/realtime/calls` and logs the setup outcome. A successful request returns HTTP 201, an SDP answer, and a `Location` header containing the call ID. Apply `answer.sdp` as the remote description of the same peer connection. The client then exchanges audio and Realtime events directly with the upstream over WebRTC. [OpenAI WebRTC guide](https://developers.openai.com/api/docs/guides/voice-webrtc?voice-api=realtime)
@@ -287,7 +287,7 @@ This route uses the local API key. In testing, the upstream Codex endpoint `/bac
 Send a Codex image model and a `prompt` in the JSON body. When the upstream returns Base64 image data, read it from `data[].b64_json`.
 
 ```bash
-curl --fail-with-body http://127.0.0.1:8317/v1/images/generations \
+curl --fail-with-body http://127.0.0.1:7777/v1/images/generations \
   -H 'Authorization: Bearer sk-local-secret' \
   -H 'Content-Type: application/json' \
   --data '{"model":"gpt-image-2","prompt":"A red fox in a snowy forest"}'
@@ -298,7 +298,7 @@ curl --fail-with-body http://127.0.0.1:8317/v1/images/generations \
 Upload a reference image to `/v1/images/edits` as the multipart field `image` or repeat `image[]` for multiple references. You can also upload a PNG in the optional `mask` field. The proxy encodes the files as data URLs for the Codex backend. [OpenAI image editing reference](https://developers.openai.com/api/reference/resources/images/methods/edit)
 
 ```bash
-curl --fail-with-body http://127.0.0.1:8317/v1/images/edits \
+curl --fail-with-body http://127.0.0.1:7777/v1/images/edits \
   -H 'Authorization: Bearer sk-local-secret' \
   -F 'model=gpt-image-2' \
   -F 'prompt=Add a red scarf to the fox' \
@@ -308,7 +308,7 @@ curl --fail-with-body http://127.0.0.1:8317/v1/images/edits \
 For JSON edits, put the references in the `images` array. This example sends `reference.png` as a data URL.
 
 ```bash
-curl --fail-with-body http://127.0.0.1:8317/v1/images/edits \
+curl --fail-with-body http://127.0.0.1:7777/v1/images/edits \
   -H 'Authorization: Bearer sk-local-secret' \
   -H 'Content-Type: application/json' \
   --data-binary @- <<EOF
@@ -337,7 +337,7 @@ To enable `/codex` alongside `/v1` and write both logs, use the following comman
 ```bash
 ./codex-pass \
   --key sk-local-secret \
-  --listen 127.0.0.1:8317 \
+  --listen 127.0.0.1:7777 \
   --codex \
   --codexpass-sqlite ./usage \
   --codexpass-debug ./proxy.jsonl \
@@ -358,7 +358,7 @@ The proxy and account commands coordinate token refresh through a sibling lock f
 | `CODEXPASS_SCHEDULED_RESTART` | Proxy | Scheduled restart interval in minutes; defaults to `60`, and `0` disables it. |
 | `CODEXPASS_UPSTREAM_TIMEOUT` | Proxy | Upstream write-idle, response-header and read-idle timeout in seconds; defaults to `300`, and `0` disables it. |
 | `CODEXPASS_MAX_REQUEST_BODY` | Proxy | Maximum size of one request body in MiB; defaults to `128`. |
-| `CODEXPASS_PROXY_LISTEN` | Proxy | Listen address when `--listen` is omitted. Defaults to `127.0.0.1:8317`. |
+| `CODEXPASS_PROXY_LISTEN` | Proxy | Listen address when `--listen` is omitted. Defaults to `127.0.0.1:7777`. |
 | `CODEXPASS_WEB_ENABLE` | Proxy | Set to `true` to enable the web request log viewer. Off by default. |
 | `CODEXPASS_WEB_LISTEN` | Proxy | Address of the web listener when enabled. Defaults to `127.0.0.1:8888`. |
 
@@ -429,13 +429,13 @@ WantedBy=multi-user.target
 Save the following as `/etc/codex-pass/codex-pass.env` with permissions `0600`. Replace `sk-xxx` with your local API key. The proxy writes refreshed tokens back to `CODEXPASS_AUTH_FILE`.
 
 ```ini
-CODEXPASS_PROXY_LISTEN="0.0.0.0:8317"
+CODEXPASS_PROXY_LISTEN="0.0.0.0:7777"
 CODEXPASS_SQLITE="/root/codex-log"
 CODEXPASS_AUTH_FILE="/root/.codex/auth.json"
 CODEXPASS_KEY="sk-xxx"
 ```
 
-Once the service is running, LAN clients can use `http://<server-address>:8317/codex` as their base URL.
+Once the service is running, LAN clients can use `http://<server-address>:7777/codex` as their base URL.
 
 ```bash
 sudo systemctl daemon-reload
@@ -502,7 +502,7 @@ codex-pass [COMMAND] --help
 | Option or argument | Applies to | Usage |
 | --- | --- | --- |
 | `--key KEY[,KEY...]` | Proxy | Set one or more local Bearer keys and override `CODEXPASS_KEY`. The proxy requires at least one key even when `--codex` is enabled. |
-| `--listen ADDRESS` | Proxy | Set the listen address, for example `127.0.0.1:8317`. Overrides `CODEXPASS_PROXY_LISTEN`. |
+| `--listen ADDRESS` | Proxy | Set the listen address, for example `127.0.0.1:7777`. Overrides `CODEXPASS_PROXY_LISTEN`. |
 | `--codex` | Proxy | Enable the `/codex` routes. Off by default. |
 | `--codexpass-sqlite DIR` | Proxy, `sum`, `req` | Store or query `DIR/codex-pass.sqlite`. Reports require a directory from this option or `CODEXPASS_SQLITE`. |
 | `--codexpass-debug FILE` | Proxy | Write the JSON Lines debug log to `FILE`. Overrides `CODEXPASS_DEBUG`. |

@@ -54,6 +54,7 @@ pub struct CliExit {
 type Options = BTreeMap<String, OsString>;
 type Env<'a> = &'a dyn Fn(&str) -> Option<OsString>;
 
+const DEFAULT_PROXY_LISTEN: &str = "127.0.0.1:7777";
 const COMMON: &[&str] = &["codexpass-sqlite", "time", "human", "price"];
 const PROXY: &[&str] = &[
     "codexpass-debug",
@@ -357,7 +358,7 @@ fn proxy(flags: &Options, paths: &[OsString], env: Env<'_>) -> Result<ProxyOptio
                 .map(|s| s.to_string_lossy().into_owned())
                 .filter(|v| !v.trim().is_empty())
         })
-        .unwrap_or_else(|| "127.0.0.1:8317".to_owned());
+        .unwrap_or_else(|| DEFAULT_PROXY_LISTEN.to_owned());
     let web_listen = env("CODEXPASS_WEB_ENABLE")
         .is_some_and(|v| v == "true")
         .then(|| {
@@ -502,7 +503,7 @@ Request options (after req):
         _ => format!("Usage: codex-pass [common options] <command> [command arguments]
        codex-pass [common options] [proxy options] [AUTH_FILE ...]
 
-Transparent Codex Responses API proxy listening on 127.0.0.1:8317 by default.
+Transparent Codex Responses API proxy listening on {DEFAULT_PROXY_LISTEN} by default.
 
 Commands:
   sum                        Print SQLite request usage summary
@@ -565,6 +566,7 @@ mod tests {
         };
         assert_eq!(p.api_keys, ["a", "b"]);
         assert_eq!(p.auth_files, [PathBuf::from("sum")]);
+        assert_eq!(p.listen, "127.0.0.1:7777");
         assert_eq!(p.restart_interval, Duration::ZERO);
         assert_eq!(p.max_body_bytes, 8 << 20);
         assert!(p.debug_path.is_none() && p.log_directory.is_none());

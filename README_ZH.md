@@ -23,12 +23,12 @@ Codex-Pass 是一个使用 ChatGPT 账户凭据访问 Codex 模型的本地代�
 
 | Base URL | 适用客户端 | 访问方式 |
 | --- | --- | --- |
-| `http://127.0.0.1:8317/v1` | 兼容 OpenAI API 的客户端、Codex 自定义 Provider | 发送通过 `--key` 或 `CODEXPASS_KEY` 配置的任意一个本地 Bearer Key。 |
-| `http://127.0.0.1:8317/codex` | 使用内置 OpenAI Provider 并通过 ChatGPT 登录的 Codex | 通过 `--codex` 启用，客户端可直接访问。 |
+| `http://127.0.0.1:7777/v1` | 兼容 OpenAI API 的客户端、Codex 自定义 Provider | 发送通过 `--key` 或 `CODEXPASS_KEY` 配置的任意一个本地 Bearer Key。 |
+| `http://127.0.0.1:7777/codex` | 使用内置 OpenAI Provider 并通过 ChatGPT 登录的 Codex | 通过 `--codex` 启用，客户端可直接访问。 |
 
 #### OpenAI 兼容入口（`/v1`）
 
-将客户端的 Base URL 设为 `http://127.0.0.1:8317/v1`，API Key 填写代理已配置的任意一个 Key。
+将客户端的 Base URL 设为 `http://127.0.0.1:7777/v1`，API Key 填写代理已配置的任意一个 Key。
 
 | 方法和路径 | 用途 |
 | --- | --- |
@@ -37,12 +37,12 @@ Codex-Pass 是一个使用 ChatGPT 账户凭据访问 Codex 模型的本地代�
 | `GET /v1/models` | 获取上游 Codex 模型目录，包含模型指令和能力配置。JSON 使用 Codex 模型目录格式。 |
 
 ```bash
-curl http://127.0.0.1:8317/v1/responses \
+curl http://127.0.0.1:7777/v1/responses \
   -H 'Authorization: Bearer sk-local-secret' \
   -H 'Content-Type: application/json' \
   --data '{"model":"gpt-6-luna","input":"你好"}'
 
-curl http://127.0.0.1:8317/v1/chat/completions \
+curl http://127.0.0.1:7777/v1/chat/completions \
   -H 'Authorization: Bearer sk-local-secret' \
   -H 'Content-Type: application/json' \
   --data '{"model":"gpt-6-luna","messages":[{"role":"user","content":"你好"}]}'
@@ -60,10 +60,10 @@ api_key_model_discovery = true
 
 [model_providers.codex_pass]
 name = "Codex Pass"
-base_url = "http://127.0.0.1:8317/v1"
+base_url = "http://127.0.0.1:7777/v1"
 wire_api = "responses"
 env_key = "CODEX_PASS_KEY"
-model_catalog_url = "http://127.0.0.1:8317/v1/models"
+model_catalog_url = "http://127.0.0.1:7777/v1/models"
 supports_standalone_web_search = true
 ```
 
@@ -73,7 +73,7 @@ supports_standalone_web_search = true
 
 ```toml
 model_provider = "openai"
-openai_base_url = "http://127.0.0.1:8317/codex"
+openai_base_url = "http://127.0.0.1:7777/codex"
 ```
 
 | 方法和路径 | 用途 |
@@ -90,7 +90,7 @@ openai_base_url = "http://127.0.0.1:8317/codex"
 通过 `POST /v1/alpha/search` 或 `POST /codex/alpha/search` 单独执行联网搜索。查询放在 JSON 的 `commands.search_query` 中。由 Codex 自动调用时，客户端和所选模型都需支持独立联网搜索，搜索模式也需允许调用。上面的自定义 Provider 已声明 `supports_standalone_web_search = true`。 [Codex 搜索请求格式](https://github.com/openai/codex/blob/rust-v0.166.0/codex-rs/codex-api/src/search.rs)
 
 ```bash
-curl http://127.0.0.1:8317/v1/alpha/search \
+curl http://127.0.0.1:7777/v1/alpha/search \
   -H 'Authorization: Bearer sk-local-secret' \
   -H 'Content-Type: application/json' \
   --data-binary @- <<'JSON'
@@ -110,7 +110,7 @@ JSON
 用无需认证的 `GET /healthz` 做存活探测。本地 HTTP 服务正常响应时返回 HTTP 200 和 `{"status":"ok"}`。
 
 ```bash
-curl --fail --silent --show-error http://127.0.0.1:8317/healthz
+curl --fail --silent --show-error http://127.0.0.1:7777/healthz
 ```
 
 ### 音频和图像接口
@@ -131,7 +131,7 @@ curl --fail --silent --show-error http://127.0.0.1:8317/healthz
 用 multipart 表单上传录音，填写 `file` 和 `model`。实际转写模型由 ChatGPT 选择。可选的 `language`、`prompt` 和 `temperature` 会转发给上游。
 
 ```bash
-curl --fail-with-body http://127.0.0.1:8317/v1/audio/transcriptions \
+curl --fail-with-body http://127.0.0.1:7777/v1/audio/transcriptions \
   -H 'Authorization: Bearer sk-local-secret' \
   -F 'file=@clip.wav' \
   -F 'model=gpt-transcribe'
@@ -163,7 +163,7 @@ from websockets.asyncio.client import connect
 
 
 async def main():
-    url = "ws://127.0.0.1:8317/v1/realtime?intent=transcription"
+    url = "ws://127.0.0.1:7777/v1/realtime?intent=transcription"
     headers = {"Authorization": "Bearer sk-local-secret"}
     async with connect(url, additional_headers=headers) as ws:
         await ws.send(json.dumps({
@@ -217,7 +217,7 @@ from time import sleep
 from websockets.sync.client import connect
 
 
-url = "ws://127.0.0.1:8317/v1/realtime?model=gpt-realtime-1.5"
+url = "ws://127.0.0.1:7777/v1/realtime?model=gpt-realtime-1.5"
 headers = {"Authorization": "Bearer sk-local-secret"}
 with connect(url, additional_headers=headers) as ws:
     def send(kind, **fields):
@@ -275,7 +275,7 @@ curl --fail-with-body -D - -o answer.sdp \
   -H 'Authorization: Bearer sk-local-secret' \
   -F 'sdp=<offer.sdp;type=application/sdp' \
   -F 'session={"type":"realtime","model":"gpt-realtime-1.5"};type=application/json' \
-  http://127.0.0.1:8317/v1/realtime/calls
+  http://127.0.0.1:7777/v1/realtime/calls
 ```
 
 也可以直接提交 `application/sdp` 请求体。默认模型为 `gpt-realtime-1.5`。Codex-Pass 向 `/backend-api/codex/realtime/calls` 建连并记录建连结果。成功时返回 HTTP 201、SDP answer，以及含通话 ID 的 `Location` 响应头。把 `answer.sdp` 作为远端描述应用到生成 offer 的连接，客户端便可直接通过 WebRTC 与上游收发音频和 Realtime 事件。[OpenAI WebRTC 指南](https://developers.openai.com/api/docs/guides/voice-webrtc?voice-api=realtime)
@@ -287,7 +287,7 @@ curl --fail-with-body -D - -o answer.sdp \
 在 JSON 中指定图像模型和 `prompt`。上游返回 Base64 图像时，可从 `data[].b64_json` 读取。
 
 ```bash
-curl --fail-with-body http://127.0.0.1:8317/v1/images/generations \
+curl --fail-with-body http://127.0.0.1:7777/v1/images/generations \
   -H 'Authorization: Bearer sk-local-secret' \
   -H 'Content-Type: application/json' \
   --data '{"model":"gpt-image-2","prompt":"雪林中的一只红狐"}'
@@ -298,7 +298,7 @@ curl --fail-with-body http://127.0.0.1:8317/v1/images/generations \
 向 `/v1/images/edits` 上传单张参考图时，使用 multipart 表单的 `image` 字段。上传多张时，重复使用 `image[]` 字段。也可以通过可选的 `mask` 字段上传 PNG 蒙版。代理将文件编码为数据 URL 后转发给 Codex 后端。 [OpenAI 图像编辑接口](https://developers.openai.com/api/reference/resources/images/methods/edit)
 
 ```bash
-curl --fail-with-body http://127.0.0.1:8317/v1/images/edits \
+curl --fail-with-body http://127.0.0.1:7777/v1/images/edits \
   -H 'Authorization: Bearer sk-local-secret' \
   -F 'model=gpt-image-2' \
   -F 'prompt=给狐狸加一条红色围巾' \
@@ -308,7 +308,7 @@ curl --fail-with-body http://127.0.0.1:8317/v1/images/edits \
 使用 JSON 编辑时，将参考图放入 `images` 数组。下面将 `reference.png` 作为数据 URL 提交。
 
 ```bash
-curl --fail-with-body http://127.0.0.1:8317/v1/images/edits \
+curl --fail-with-body http://127.0.0.1:7777/v1/images/edits \
   -H 'Authorization: Bearer sk-local-secret' \
   -H 'Content-Type: application/json' \
   --data-binary @- <<EOF
@@ -337,7 +337,7 @@ EOF
 ```bash
 ./codex-pass \
   --key sk-local-secret \
-  --listen 127.0.0.1:8317 \
+  --listen 127.0.0.1:7777 \
   --codex \
   --codexpass-sqlite ./usage \
   --codexpass-debug ./proxy.jsonl \
@@ -358,7 +358,7 @@ EOF
 | `CODEXPASS_SCHEDULED_RESTART` | 代理 | 定时重启周期，单位为分钟；默认 `60`，`0` 表示关闭。 |
 | `CODEXPASS_UPSTREAM_TIMEOUT` | 代理 | 上游发送空闲、响应头和读取空闲超时，单位为秒；默认 `300`，`0` 表示关闭。 |
 | `CODEXPASS_MAX_REQUEST_BODY` | 代理 | 单个请求正文大小上限，单位为 MiB，默认 `128`。 |
-| `CODEXPASS_PROXY_LISTEN` | 代理 | 未指定 `--listen` 时使用的监听地址，默认是 `127.0.0.1:8317`。 |
+| `CODEXPASS_PROXY_LISTEN` | 代理 | 未指定 `--listen` 时使用的监听地址，默认是 `127.0.0.1:7777`。 |
 | `CODEXPASS_WEB_ENABLE` | 代理 | 设为 `true` 开启网页请求日志查询，默认关闭。 |
 | `CODEXPASS_WEB_LISTEN` | 代理 | 启用网页查询后的监听地址和端口，默认是 `127.0.0.1:8888`。 |
 
@@ -429,13 +429,13 @@ WantedBy=multi-user.target
 将下面的内容保存为 `/etc/codex-pass/codex-pass.env`，文件权限设为 `0600`。把 `sk-xxx` 换成你的本地 API Key。代理刷新令牌后会写回 `CODEXPASS_AUTH_FILE` 指向的文件。
 
 ```ini
-CODEXPASS_PROXY_LISTEN="0.0.0.0:8317"
+CODEXPASS_PROXY_LISTEN="0.0.0.0:7777"
 CODEXPASS_SQLITE="/root/codex-log"
 CODEXPASS_AUTH_FILE="/root/.codex/auth.json"
 CODEXPASS_KEY="sk-xxx"
 ```
 
-服务启动后，局域网客户端可将 Base URL 设为 `http://<服务器地址>:8317/codex`。
+服务启动后，局域网客户端可将 Base URL 设为 `http://<服务器地址>:7777/codex`。
 
 ```bash
 sudo systemctl daemon-reload
@@ -502,7 +502,7 @@ codex-pass [COMMAND] --help
 | 参数 | 适用范围 | 用法 |
 | --- | --- | --- |
 | `--key KEY[,KEY...]` | 代理 | 设置一个或多个本地 Bearer Key，覆盖 `CODEXPASS_KEY`。启用 `--codex` 时也需至少配置一个 Key。 |
-| `--listen ADDRESS` | 代理 | 设置监听地址，例如 `127.0.0.1:8317`。优先于 `CODEXPASS_PROXY_LISTEN`。 |
+| `--listen ADDRESS` | 代理 | 设置监听地址，例如 `127.0.0.1:7777`。优先于 `CODEXPASS_PROXY_LISTEN`。 |
 | `--codex` | 代理 | 启用 `/codex` 路由，默认关闭。 |
 | `--codexpass-sqlite DIR` | 代理、`sum`、`req` | 写入或查询 `DIR/codex-pass.sqlite`。报表命令需通过此参数或 `CODEXPASS_SQLITE` 指定目录。 |
 | `--codexpass-debug FILE` | 代理 | 将 JSON Lines 调试日志写入 `FILE`，优先于 `CODEXPASS_DEBUG`。 |

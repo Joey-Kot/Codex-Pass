@@ -1,6 +1,6 @@
 # codex-pass
 
-`codex-pass` 是一个 Codex Responses API 本地代理。代理使用 Rust 实现，构建时一并编译 zstd、SQLite 和 Opus。默认监听 `127.0.0.1:8317`，提供 `POST /v1/responses`、`POST /v1/chat/completions` 和 `GET /v1/models`，也支持下文的音频、图像和独立搜索接口。传入 `--codex` 可同时启用 Codex 专用入口。`GET /healthz` 无需认证，返回 HTTP 200 和 `{"status":"ok"}`。
+`codex-pass` 是一个 Codex Responses API 本地代理。代理使用 Rust 实现，构建时一并编译 zstd、SQLite 和 Opus。默认监听 `127.0.0.1:7777`，提供 `POST /v1/responses`、`POST /v1/chat/completions` 和 `GET /v1/models`，也支持下文的音频、图像和独立搜索接口。传入 `--codex` 可同时启用 Codex 专用入口。`GET /healthz` 无需认证，返回 HTTP 200 和 `{"status":"ok"}`。
 
 `/v1/responses` 的流式模式按字节转发上游 SSE。非流式模式向上游发送 `stream: true`，再从 SSE 中提取 `response.completed.response`。两种模式都应用显式兼容改写，包括把字符串 `input` 包装为 Codex 用户消息列表，把 `service_tier: "fast"` 映射为 `"priority"`，设置 `store: false`，删除顶层的 `temperature` 和 `prompt_cache_options`，以及删除任意位置的 `prompt_cache_breakpoint`。Debug 日志记录这些改写，其他上游参数错误按原响应返回。
 
@@ -25,7 +25,7 @@ cargo build --release --locked
 ```bash
 ./codex-pass \
   --key sk-local-secret \
-  --listen 127.0.0.1:8317 \
+  --listen 127.0.0.1:7777 \
   --codexpass-debug ./proxy.jsonl \
   --codexpass-sqlite ./usage \
   /path/to/copied-auth.json
@@ -33,7 +33,7 @@ cargo build --release --locked
 
 代理模式需要通过 `--key` 或 `CODEXPASS_KEY` 至少配置一个本地 API Key。两种方式均支持用逗号分隔多个 Key，显式传入 `--key` 时使用命令行指定的整组 Key。认证文件可作为位置参数传入，也可设置 `CODEXPASS_AUTH_FILE`。环境变量中的多个路径在 Linux 和 macOS 上以 `:` 分隔，在 Windows 上以 `;` 分隔。位置参数覆盖环境变量中的整组路径。
 
-SQLite 目录和调试日志路径分别默认读取 `CODEXPASS_SQLITE` 和 `CODEXPASS_DEBUG`。使用 `--codexpass-sqlite` 或 `--codexpass-debug` 可覆盖对应路径，显式传入空值 `--codexpass-sqlite=` 或 `--codexpass-debug=` 可关闭本次启动的对应日志。`--listen` 优先于 `CODEXPASS_PROXY_LISTEN`，默认监听 `127.0.0.1:8317`。如果改成非回环地址，程序会发出 TLS、访问控制和日志保护提示。
+SQLite 目录和调试日志路径分别默认读取 `CODEXPASS_SQLITE` 和 `CODEXPASS_DEBUG`。使用 `--codexpass-sqlite` 或 `--codexpass-debug` 可覆盖对应路径，显式传入空值 `--codexpass-sqlite=` 或 `--codexpass-debug=` 可关闭本次启动的对应日志。`--listen` 优先于 `CODEXPASS_PROXY_LISTEN`，默认监听 `127.0.0.1:7777`。如果改成非回环地址，程序会发出 TLS、访问控制和日志保护提示。
 
 systemd 部署可参考仓库中的环境文件。[systemd 环境变量示例](examples/systemd/codex-pass.env.example)
 
@@ -218,7 +218,7 @@ SQLite 的 `pricing_usage` 列保存分项用量、音频时长及 SVG 编写模
 流式请求：
 
 ```bash
-curl -N http://127.0.0.1:8317/v1/responses \
+curl -N http://127.0.0.1:7777/v1/responses \
   -H 'Authorization: Bearer sk-local-secret' \
   -H 'Content-Type: application/json' \
   -H 'session-id: cache-experiment-1' \
@@ -233,7 +233,7 @@ curl -N http://127.0.0.1:8317/v1/responses \
 非流式请求：
 
 ```bash
-curl http://127.0.0.1:8317/v1/responses \
+curl http://127.0.0.1:7777/v1/responses \
   -H 'Authorization: Bearer sk-local-secret' \
   -H 'Content-Type: application/json' \
   --data '{"model":"gpt-6-luna","stream":false,"input":"Hello"}'
@@ -244,7 +244,7 @@ curl http://127.0.0.1:8317/v1/responses \
 Chat Completions 请求示例：
 
 ```bash
-curl http://127.0.0.1:8317/v1/chat/completions \
+curl http://127.0.0.1:7777/v1/chat/completions \
   -H 'Authorization: Bearer sk-local-secret' \
   -H 'Content-Type: application/json' \
   --data '{
@@ -300,7 +300,7 @@ curl http://127.0.0.1:8317/v1/chat/completions \
 
 ```toml
 model_provider = "openai"
-openai_base_url = "http://127.0.0.1:8317/codex"
+openai_base_url = "http://127.0.0.1:7777/codex"
 ```
 
 把地址改为 Codex 所在主机可以访问的代理地址；这两个设置应放在第一个 TOML 表之前。已有自定义 Provider 的声明可以保留，但 `model_provider` 必须选为 `"openai"`。不需要新建 `[model_providers.openai]`，也不需要为此入口配置 `env_key` 或 `model_catalog_url`。移除生效的 `model_catalog_json`，否则本地目录会覆盖远程获取。修改后重启 Codex。
@@ -322,7 +322,7 @@ CODEX_PASS_TEST_CODEX_BIN=/path/to/codex cargo test --locked --test codex_client
 `GET /v1/models` 使用同一个本地 API Key 认证，代理用配置的 Auth File 请求 `https://chatgpt.com/backend-api/codex/models`。未提供 `client_version` 或其值为空时，自动补为 `0.166.0`；显式传入的版本号和其他查询参数保留原始编码、顺序及重复值，启用后的 `/codex/models` 同样适用。返回的完整 Codex 模型目录、HTTP 状态码、ETag 和缓存控制头直接转发，不转换为只有模型 ID 的 OpenAI 模型列表，也不在代理内缓存或合并多个账号的目录。账号按 `session-id` 稳定选择，没有该头时使用第一个 Auth File。此接口支持自动刷新令牌和一次 401 重试，不计入 SQLite 推理用量日志。
 
 ```bash
-curl 'http://127.0.0.1:8317/v1/models?client_version=0.164.0' \
+curl 'http://127.0.0.1:7777/v1/models?client_version=0.164.0' \
   -H 'Authorization: Bearer sk-local-secret'
 ```
 
@@ -336,14 +336,14 @@ api_key_model_discovery = true
 
 [model_providers.codex_pass]
 name = "Codex Pass"
-base_url = "http://127.0.0.1:8317/v1"
+base_url = "http://127.0.0.1:7777/v1"
 wire_api = "responses"
 env_key = "CODEX_PASS_KEY"
-model_catalog_url = "http://127.0.0.1:8317/v1/models"
+model_catalog_url = "http://127.0.0.1:7777/v1/models"
 supports_standalone_web_search = true
 ```
 
-将客户端的 `CODEX_PASS_KEY` 设为代理已配置的任意一个 Key。远程连接时，把两个 URL 中的 `127.0.0.1:8317` 换成客户端可访问的代理地址。Codex 会自动附加自己的 `client_version`，无需在配置中手写版本号。把 `api_key_model_discovery = true` 加到已有的 `[features]` 表中，不要重复声明该表：桌面端可能通过运行时设置关闭此开关，显式配置可覆盖该设置；关闭时，配置 `model_catalog_url` 会使模型选择器为空。移除生效的 `model_catalog_json` 配置，因为本地目录覆盖会阻止远程获取。配置机制见 [Codex 官方模型目录说明](https://developers.openai.com/codex/model-catalogs)。修改后重启 Codex。
+将客户端的 `CODEX_PASS_KEY` 设为代理已配置的任意一个 Key。远程连接时，把两个 URL 中的 `127.0.0.1:7777` 换成客户端可访问的代理地址。Codex 会自动附加自己的 `client_version`，无需在配置中手写版本号。把 `api_key_model_discovery = true` 加到已有的 `[features]` 表中，不要重复声明该表：桌面端可能通过运行时设置关闭此开关，显式配置可覆盖该设置；关闭时，配置 `model_catalog_url` 会使模型选择器为空。移除生效的 `model_catalog_json` 配置，因为本地目录覆盖会阻止远程获取。配置机制见 [Codex 官方模型目录说明](https://developers.openai.com/codex/model-catalogs)。修改后重启 Codex。
 
 ## 账户命令
 
