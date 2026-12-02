@@ -334,6 +334,13 @@
   }
   .performance-metrics .metric-value { font-size: clamp(17px, 6vw, 26px); }
   .performance-note { padding: 8px 6px 10px; font-size: 11.5px; }
+  .performance-models > .results-header { padding-inline-end: 4px; }
+  .performance-models h2 { font-size: 14px; overflow-wrap: anywhere; }
+  .percentile-controls { gap: 7px; }
+  .percentile-controls > button { font-size: 12px; }
+  .percentile-controls > .percentile-toggle { min-width: 74px; }
+  .tps-formula-toggle { min-width: 71px; }
+  .percentile-controls > button::after { inset-block: -9px; }
   .performance-table thead { display: grid; }
   .performance-table :is(thead, tbody tr) { grid-template-columns: minmax(0, 1.16fr) repeat(5, minmax(0, 1fr)); }
   .performance-table thead tr { display: contents; }
@@ -479,6 +486,8 @@
 }
 
 @media (max-width: 365px) {
+  .performance-models > .results-header { flex-wrap: wrap; }
+  .percentile-controls { flex-basis: 100%; justify-content: flex-end; }
   .brand { font-size: 17px; gap: 5px; }
   .brand-mark { width: 22px; height: 22px; }
   .header-preferences { gap: 5px; }

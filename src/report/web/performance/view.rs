@@ -1,4 +1,7 @@
-use super::{data::Report, format_tps, format_ttft};
+use super::{
+    data::{PERCENTILES, Percentiles, Report},
+    format_tps, format_ttft,
+};
 use crate::report::{
     format::success_rate,
     web::{Search, page},
@@ -113,19 +116,26 @@ fn chart_pair(html: &mut String, id: &str) -> core::fmt::Result {
 fn model_table(html: &mut String, report: &Report) -> core::fmt::Result {
     write!(
         html,
-        r#"<section class="results performance-models" aria-labelledby="performance-models-title">
-        <header class="results-header"><span class="mobile-only">{}</span><h2 id="performance-models-title" data-i18n>Model percentiles</h2></header>
+        r#"<section class="results performance-models" data-percentile-tail="worst" data-tps-formula="generation" aria-labelledby="performance-models-title">
+        <header class="results-header"><span class="mobile-only">{}</span><h2 id="performance-models-title" data-i18n>Model percentiles</h2>
+        <div class="percentile-controls">
+          <button type="button" class="tps-formula-toggle" aria-controls="performance-table" aria-pressed="false" disabled
+            aria-label="Include TTFT in TPS" title="Output tokens per second after the first token" data-i18n-attrs="aria-label title"><span data-formula="generation">− TTFT</span><span data-formula="total">+ TTFT</span></button>
+          <button type="button" class="percentile-toggle" aria-controls="performance-table" disabled
+            title="Switch between worst and best performance" data-i18n-attrs="title">{}<span data-tail="worst" data-i18n>Worst</span><span data-tail="best" data-i18n>Best</span></button>
+        </div></header>
         <div class="table-scroll" role="region" aria-labelledby="performance-models-title" tabindex="0">
-        <table class="insight-table performance-table" role="table" aria-labelledby="performance-models-title">
+        <table id="performance-table" class="insight-table performance-table" role="table" aria-labelledby="performance-models-title">
           <colgroup span="1"></colgroup><colgroup span="5"></colgroup><colgroup span="5"></colgroup>
           <thead><tr><th rowspan="2" scope="col" data-i18n>Model</th>
           <th class="tps-heading" colspan="5" scope="colgroup" data-i18n-attrs="title" title="Output tokens per second after the first token">{}<span data-i18n>TPS</span></th>
           <th class="ttft-heading" colspan="5" scope="colgroup" data-i18n-attrs="title" title="Time to first token in milliseconds">{}<span data-i18n>TTFT (ms)</span></th></tr><tr>"#,
         page::icon("chart"),
+        page::icon("arrow-down"),
         page::icon("bolt"),
         page::icon("clock")
     )?;
-    for percentile in [50, 75, 90, 95, 99].into_iter().cycle().take(10) {
+    for percentile in PERCENTILES.into_iter().chain(PERCENTILES) {
         write!(html, r#"<th class="number" scope="col">P{percentile}</th>"#)?;
     }
     html.push_str("</tr></thead><tbody>");
@@ -140,11 +150,17 @@ fn model_table(html: &mut String, report: &Report) -> core::fmt::Result {
             page::escape(name),
             page::icon("right")
         )?;
-        for value in model.tps {
-            write!(html, r#"<td class="number">{}</td>"#, format_tps(value))?;
+        for column in 0..PERCENTILES.len() {
+            html.push_str(r#"<td class="number"><span data-formula="generation">"#);
+            percentile_value(html, &model.tps, column, format_tps)?;
+            html.push_str(r#"</span><span data-formula="total">"#);
+            percentile_value(html, &model.total_tps, column, format_tps)?;
+            html.push_str("</span></td>");
         }
-        for value in model.ttft {
-            write!(html, r#"<td class="number">{}</td>"#, format_ttft(value))?;
+        for column in 0..PERCENTILES.len() {
+            html.push_str(r#"<td class="number">"#);
+            percentile_value(html, &model.ttft, column, format_ttft)?;
+            html.push_str("</td>");
         }
         html.push_str("</tr>");
     }
@@ -152,5 +168,26 @@ fn model_table(html: &mut String, report: &Report) -> core::fmt::Result {
         html.push_str(r#"<tr><td class="empty-state" colspan="11" data-i18n>No requests match this time range.</td></tr>"#);
     }
     html.push_str("</tbody></table></div></section>");
+    Ok(())
+}
+
+fn percentile_value(
+    html: &mut String,
+    values: &Percentiles,
+    column: usize,
+    format: fn(Option<f64>) -> String,
+) -> core::fmt::Result {
+    let worst = values.worst[column];
+    let best = values.best[column];
+    if worst == best {
+        html.push_str(&format(worst));
+    } else {
+        write!(
+            html,
+            r#"<span data-tail="worst">{}</span><span data-tail="best">{}</span>"#,
+            format(worst),
+            format(best)
+        )?;
+    }
     Ok(())
 }

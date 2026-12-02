@@ -1,8 +1,49 @@
 (() => {
   const report = document.getElementById("performance-report");
   if (!report) return;
-  const { buckets, axis, overall, models } = JSON.parse(report.dataset.series);
   const { locale, t } = DashboardI18n;
+  const { read, save } = DashboardPreferences;
+  const tailKey = "codex-pass.performance.percentile-tail";
+  const formulaKey = "codex-pass.performance.tps-formula";
+  const percentiles = report.querySelector(".performance-models");
+  const toggle = percentiles.querySelector(".percentile-toggle");
+  const formulaToggle = percentiles.querySelector(".tps-formula-toggle");
+  const tpsHeading = percentiles.querySelector(".tps-heading");
+  function applyFormula(formula) {
+    const includeTTFT = formula === "total";
+    percentiles.dataset.tpsFormula = formula;
+    formulaToggle.setAttribute("aria-pressed", String(includeTTFT));
+    const description = t(includeTTFT
+      ? "Output tokens per second over the entire request"
+      : "Output tokens per second after the first token");
+    formulaToggle.title = description;
+    tpsHeading.title = description;
+  }
+  function restoreChoices() {
+    percentiles.dataset.percentileTail = read(tailKey) === "best" ? "best" : "worst";
+    applyFormula(read(formulaKey) === "total" ? "total" : "generation");
+  }
+  restoreChoices();
+  toggle.addEventListener("click", () => {
+    const tail = percentiles.dataset.percentileTail === "worst" ? "best" : "worst";
+    percentiles.dataset.percentileTail = tail;
+    save(tailKey, tail);
+  });
+  formulaToggle.addEventListener("click", () => {
+    const formula = percentiles.dataset.tpsFormula === "generation" ? "total" : "generation";
+    applyFormula(formula);
+    save(formulaKey, formula);
+  });
+  window.addEventListener("pageshow", event => {
+    if (event.persisted) restoreChoices();
+  });
+  window.addEventListener("storage", event => {
+    if (event.key === tailKey || event.key === formulaKey || event.key === null) restoreChoices();
+  });
+  toggle.disabled = false;
+  formulaToggle.disabled = false;
+
+  const { buckets, axis, overall, models } = JSON.parse(report.dataset.series);
   const integer = new Intl.NumberFormat(locale);
   const percent = new Intl.NumberFormat(locale, {
     style: "percent", minimumFractionDigits: 2, maximumFractionDigits: 2,

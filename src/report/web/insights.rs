@@ -177,13 +177,12 @@ async fn show_timed(
     render: impl FnOnce(&mut String, &Connection, &Search, &Criteria) -> Result<()> + Send + 'static,
 ) -> Response {
     let search = Search {
-        time: time
-            .time
-            .or_else(|| Some(if view == "outcomes" { "" } else { "24h" }.into())),
+        time: time.time,
         from: time.from,
         to: time.to,
         ..Search::default()
-    };
+    }
+    .with_dashboard_default();
     show_filtered(
         directory,
         view,

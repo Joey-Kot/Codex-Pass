@@ -18,7 +18,7 @@ const DashboardPreferences = (() => {
       if (!Object.hasOwn(state, key)) return;
       delete state[key];
     } catch {
-      // Allow a language switch to survive the page reload when browser storage is blocked.
+      // Keep the preference on reload when browser storage is blocked.
       state[key] = value;
     }
     try { history.replaceState(state, ""); } catch {}
@@ -34,5 +34,5 @@ const DashboardPreferences = (() => {
   const root = document.documentElement;
   root.lang = language();
   root.dataset.theme = theme();
-  return { languages, language, theme, languageKey, themeKey, save };
+  return { languages, language, theme, languageKey, themeKey, read, save };
 })();

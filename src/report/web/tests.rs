@@ -116,7 +116,14 @@ async fn dashboards_default_to_the_last_24_hours_and_allow_all_time() {
         .unwrap();
     }
     let app = router(Some(directory.path().into()), None);
-    for path in ["/usage", "/", "/endpoints", "/models", "/performance"] {
+    for path in [
+        "/usage",
+        "/",
+        "/endpoints",
+        "/models",
+        "/outcomes",
+        "/performance",
+    ] {
         for (query, label, include_old) in
             [("", "Last 24 hours", false), ("?time=", "All time", true)]
         {
@@ -127,6 +134,11 @@ async fn dashboards_default_to_the_last_24_hours_and_allow_all_time() {
                 html.contains(&format!(" selected>{label}</option>")),
                 "{url}"
             );
+            if path == "/outcomes" {
+                let (_, counts) = group_row(&html, "Succeeded");
+                assert_eq!(counts[0], if include_old { "2" } else { "1" }, "{url}");
+                continue;
+            }
             let table = html
                 .split_once("<tbody>")
                 .unwrap()
@@ -266,12 +278,9 @@ async fn grouped_time_filters_count_outcomes_and_keep_the_drill_down_stable() {
             assert!(logs.contains(&format!("Request ID {id}\"")), "{href}: {id}");
         }
     }
-    let (status, _, all) = get(&app, "/outcomes", "localhost").await;
-    assert_eq!(status, StatusCode::OK);
-    assert!(all.contains(r#"value="" selected>All time</option>"#));
-    assert!(!all.contains(r#"id="grouped-token-charts""#));
     let (status, _, filtered) = get(&app, &format!("/outcomes{query}"), "localhost").await;
     assert_eq!(status, StatusCode::OK);
+    assert!(!filtered.contains(r#"id="grouped-token-charts""#));
     assert!(filtered.contains(r#"id="grouped-request-share-heading">Requests by outcome</h2>"#));
     let (href, counts) = group_row(&filtered, "Succeeded");
     assert_eq!(counts, ["3", "50.00%", "2026-11-27 12:34:56"]);
