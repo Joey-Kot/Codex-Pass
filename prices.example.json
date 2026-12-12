@@ -9,6 +9,18 @@
     }
   },
   "models": {
+    "gpt-6.3-astra": {
+      "short_context": {
+        "input": 0.000008,
+        "cached_input": 0.0000004,
+        "output": 0.00004
+      },
+      "long_context": {
+        "input": 0.000016,
+        "cached_input": 0.0000008,
+        "output": 0.00006
+      }
+    },
     "gpt-6.2-sol": {
       "short_context": {
         "input": 0.000002,
